@@ -1,0 +1,44 @@
+name: guardian_admin
+description: >
+  Live location for an assisted user, for a sighted guardian. Android and web from one codebase.
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.9.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Map rendering. flutter_map is the Leaflet-equivalent for Flutter and works on both Android
+  # and web from the same code, which is the whole reason this app is Flutter rather than two
+  # separate builds.
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  # The panel consumes the orchestrator's existing /ws/telemetry socket. web_socket_channel has
+  # both a dart:io and a dart:html implementation, so the same call site compiles for each target.
+  web_socket_channel: ^3.0.1
+  # Remembers the engine address and key between launches, so a guardian is not retyping a LAN IP
+  # every time they open the app.
+  shared_preferences: ^2.3.2
+  maplibre: ^0.3.6
+  # The icon set the UI is drawn with. NOT optional and NOT cosmetic: `uses-material-design: true`
+  # below bundles only MaterialIcons, so without this package every CupertinoIcons glyph in the app
+  # renders as an empty box. The release build says so out loud if it is missing —
+  # "Expected to find fonts for (MaterialIcons, packages/cupertino_icons/CupertinoIcons), but found
+  # (MaterialIcons)" — which is a warning, not an error, so the APK still builds and ships blank.
+  cupertino_icons: ^1.0.8
+  # ADMIN-06. Posting structured guidance commands to /api/guidance. The telemetry socket is
+  # read-only by design and is the wrong channel for a command that needs an individual
+  # accept/reject/override answer, so this is a plain POST. First-party Dart package with both a
+  # dart:io and a browser implementation, so it compiles for Android and web from one call site,
+  # exactly like web_socket_channel above.
+  http: ^1.2.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

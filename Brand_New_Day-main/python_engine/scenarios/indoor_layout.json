@@ -1,0 +1,26 @@
+{
+  "nodes": [
+    {"id": "front_door", "type": "entrance", "lat": 28.6139, "lon": 77.2090},
+    {"id": "hallway_start", "type": "corridor", "lat": 28.6140, "lon": 77.2090},
+    {"id": "hallway_mid", "type": "corridor", "lat": 28.6141, "lon": 77.2090},
+    {"id": "hallway_end", "type": "corridor", "lat": 28.6142, "lon": 77.2090},
+    {"id": "kitchen", "type": "room", "lat": 28.6141, "lon": 77.2091},
+    {"id": "living_room", "type": "room", "lat": 28.6140, "lon": 77.2091},
+    {"id": "bedroom", "type": "room", "lat": 28.6142, "lon": 77.2089},
+    {"id": "bathroom", "type": "room", "lat": 28.6141, "lon": 77.2089},
+    {"id": "stairwell", "type": "stairs", "lat": 28.6143, "lon": 77.2090},
+    {"id": "hostel_room", "type": "room", "lat": 20.2478, "lon": 85.8011}
+  ],
+  "edges": [
+    {"source": "front_door", "target": "hallway_start", "time_cost": 5, "danger_cost": 1, "unfamiliarity_cost": 1, "instruction": "Enter the front door to the hallway start."},
+    {"source": "hallway_start", "target": "living_room", "time_cost": 10, "danger_cost": 1, "unfamiliarity_cost": 2, "instruction": "Turn left into the living room."},
+    {"source": "hallway_start", "target": "hallway_mid", "time_cost": 8, "danger_cost": 2, "unfamiliarity_cost": 1, "instruction": "Proceed straight down the hallway."},
+    {"source": "living_room", "target": "kitchen", "time_cost": 15, "danger_cost": 3, "unfamiliarity_cost": 5, "instruction": "Walk through the living room to the kitchen."},
+    {"source": "hallway_mid", "target": "kitchen", "time_cost": 12, "danger_cost": 4, "unfamiliarity_cost": 2, "instruction": "Turn right into the kitchen."},
+    {"source": "hallway_mid", "target": "hallway_end", "time_cost": 10, "danger_cost": 2, "unfamiliarity_cost": 1, "instruction": "Continue down the hallway."},
+    {"source": "hallway_end", "target": "bedroom", "time_cost": 10, "danger_cost": 1, "unfamiliarity_cost": 1, "instruction": "Turn left into the bedroom."},
+    {"source": "hallway_end", "target": "bathroom", "time_cost": 5, "danger_cost": 2, "unfamiliarity_cost": 1, "instruction": "Turn right into the bathroom."},
+    {"source": "hallway_end", "target": "stairwell", "time_cost": 15, "danger_cost": 8, "unfamiliarity_cost": 4, "instruction": "Proceed straight to the stairwell. CAUTION: Stairs ahead."},
+    {"source": "hallway_end", "target": "hostel_room", "time_cost": 10, "danger_cost": 1, "unfamiliarity_cost": 1, "instruction": "Walk to the hostel room."}
+  ]
+}

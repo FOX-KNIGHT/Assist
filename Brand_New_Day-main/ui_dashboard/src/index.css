@@ -1,0 +1,793 @@
+/* index.css — the monitoring station. Design system for the whole screen.
+ *
+ * UI-10, this pass: a full visual rebuild, on an explicit brief for a premium, state-of-the-art
+ * product with startup animation and micro-interaction — and away from the generic dark-plus-cyan
+ * template that every AI-adjacent dashboard on the internet ships with.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * WHERE MOTION IS SPENT, AND WHY IT IS SPENT THERE
+ * ---------------------------------------------------------------------------------------------
+ * This screen sits beside a pipeline holding a per-frame compute budget while decoding a live
+ * video feed. That is a real constraint on what "alive" can mean here, and the previous pass
+ * (UI-06) removed animation wholesale because of it. Removing all of it was an overcorrection;
+ * running it forever was the original mistake. The rule this sheet follows instead:
+ *
+ *   Motion is EVENT-DRIVEN, not idle-driven.
+ *
+ * Entrance animations, hover and press feedback, and state transitions all animate — richly. They
+ * are finite, they are triggered by something happening, and when the screen is just sitting there
+ * being read, almost nothing is compositing. Specifically REMOVED, and not coming back:
+ *
+ *   - `body { animation: bg-pan 20s infinite }` — a full-viewport gradient repaint, forever,
+ *     behind a live video element.
+ *   - `.glass-panel::before { animation: shimmer 15s linear infinite }` — a 200%x200% rotating
+ *     layer on EVERY panel simultaneously.
+ *   - `backdrop-filter: blur(20px)` on nine panels stacked over a flat background: a full filter
+ *     pass per panel per frame, blurring nothing, while lowering text contrast.
+ *   - `.glass-panel:hover { transform: translateY(-4px) }` — panels that jump under the pointer
+ *     while you are reading numbers off them.
+ *
+ * (The header of the previous version of this file claimed all four were already gone. They were
+ * not — every one was still live in the sheet below its own comment. Hence the emphasis here.)
+ *
+ * The one thing that animates continuously is the 7px "live" dot, because a pulse is how "this
+ * data is current" is conveyed and there is no static equivalent.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * PALETTE
+ * ---------------------------------------------------------------------------------------------
+ * The brand accent is VIOLET, and the choice is functional rather than fashionable: this screen
+ * carries safety state in red / amber / green, and the old cyan brand sat close enough to the
+ * "ok" family that an accent-coloured chrome element and a status element could be confused at a
+ * glance. Violet is unreachable by any status value, so anything violet is chrome and anything
+ * red, amber or green is the system telling you something.
+ */
+
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;450;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+:root {
+  /* Surfaces, darkest to lightest. Opaque — see the motion note above on backdrop-filter. */
+  --bg:              #07080c;
+  --bg-elev:         #0b0d14;
+  --surface:         #101320;
+  --surface-raised:  #161a2b;
+  --surface-sunken:  #0a0c13;
+  --border:          #1e2335;
+  --border-strong:   #2b3149;
+
+  /* Chrome. Never used for status — see palette note. */
+  --primary-accent:   #7c6cff;
+  /* Alias. `MemoryCard.tsx` reads `var(--accent)`; the rewrite of this sheet renamed everything to
+     `--primary-accent` and left that one call site resolving to nothing, which paints the value in
+     the inherited colour instead of the accent. Aliasing rather than editing the component keeps
+     both names valid for anything else still using the short form. */
+  --accent:           #7c6cff;
+  --primary-soft:     rgba(124, 108, 255, 0.14);
+  --primary-edge:     rgba(124, 108, 255, 0.42);
+  --secondary-accent: #7aa2f7;
+
+  /* Status. These three are the only colours that ever mean something. */
+  --danger-accent:  #ff4d5e;
+  --warning-accent: #ffb020;
+  --success-accent: #2ed47a;
+  --danger-glow:    rgba(255, 77, 94, 0.45);
+
+  --text-primary:   #e8ecf5;
+  --text-secondary: #98a2b8;
+  --text-tertiary:  #626c85;
+
+  --radius:    14px;
+  --radius-sm: 9px;
+
+  /* A two-part shadow: a tight contact shadow plus a wide soft one. One alone reads as flat or
+     as floating; together they read as a physical card. */
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 14px 40px -12px rgba(0, 0, 0, 0.65);
+  --shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.55), 0 22px 60px -14px rgba(0, 0, 0, 0.8);
+
+  /* A hairline of light along the top edge. This is the detail that separates a "premium" card
+     from a rectangle with a border: real materials catch light on their top edge. */
+  --edge-light: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+
+  --display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, 'SF Mono', monospace;
+
+  /* One easing curve for the whole app. Expo-out: fast to start, long gentle settle — the shape
+     that reads as "engineered" rather than "linear fade". */
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --fast: 140ms;
+  --med: 260ms;
+  --slow: 620ms;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  background: var(--bg);
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: var(--text-primary);
+  min-height: 100vh;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-size: 14px;
+  line-height: 1.5;
+  font-feature-settings: 'cv11', 'ss01';
+
+  /* STATIC depth, not animated. Two wide, very low-opacity radial washes give the ground a sense
+     of light direction; because they never move, they cost one paint at load and nothing after. */
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(1200px 700px at 12% -8%, rgba(124, 108, 255, 0.10), transparent 60%),
+    radial-gradient(1000px 600px at 96% 4%, rgba(122, 162, 247, 0.07), transparent 55%);
+  background-attachment: fixed;
+}
+
+::selection {
+  background: var(--primary-edge);
+  color: #fff;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* =============================================================================================
+   STARTUP CHOREOGRAPHY
+   The screen assembles itself once, on load: the header settles first, then the three columns
+   rise in sequence. Transform and opacity only, so each is a compositor job with no layout or
+   paint; `both` fill mode leaves the elements in their final state with no animation running
+   afterwards.
+
+   The stagger is what makes it read as deliberate rather than as a page that was slow to load —
+   ~70ms between siblings is enough to perceive an order without anyone waiting for it.
+   ============================================================================================= */
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.985); }
+  to   { opacity: 1; transform: none; }
+}
+
+@keyframes settle-down {
+  from { opacity: 0; transform: translate3d(0, -12px, 0); }
+  to   { opacity: 1; transform: none; }
+}
+
+@keyframes sweep-in {
+  from { transform: scaleX(0); opacity: 0; }
+  to   { transform: scaleX(1); opacity: 1; }
+}
+
+/* =============================================================================================
+   LAYOUT
+   UI-07: the centre column has a floor, the side columns are ranges, and the grid collapses to
+   one column rather than overflowing. Kept exactly — it was right.
+   ============================================================================================= */
+
+.dashboard-container {
+  display: grid;
+  grid-template-columns: minmax(280px, 330px) minmax(520px, 1fr) minmax(340px, 400px);
+  grid-template-rows: auto 1fr;
+  gap: 18px;
+  padding: 18px;
+  min-height: 100vh;
+  align-items: start;
+}
+
+@media (max-width: 1400px) {
+  .dashboard-container { grid-template-columns: minmax(260px, 310px) minmax(420px, 1fr); }
+  .dashboard-container .right-panel { grid-column: 1 / -1; }
+}
+
+@media (max-width: 900px) {
+  .dashboard-container { grid-template-columns: 1fr; padding: 12px; gap: 12px; }
+  .dashboard-container .left-panel,
+  .dashboard-container .right-panel { grid-column: 1; }
+}
+
+.left-panel,
+.center-panel,
+.right-panel {
+  min-width: 0;
+  height: 100%;
+  animation: rise-in var(--slow) var(--ease) both;
+}
+
+.left-panel   { animation-delay: 120ms; }
+.center-panel { animation-delay: 190ms; }
+.right-panel  { animation-delay: 260ms; }
+
+/* =============================================================================================
+   HEADER
+   ============================================================================================= */
+
+header {
+  grid-column: 1 / -1;
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 22px;
+  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow), var(--edge-light);
+  overflow: hidden;
+  animation: settle-down 520ms var(--ease) both;
+}
+
+/* A luminous rule along the top of the header, drawn once on load. This is the screen's one
+   piece of pure ornament, and it is 1px tall, finite, and behind nothing that must stay legible. */
+header::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg,
+      transparent,
+      var(--primary-accent) 22%,
+      var(--secondary-accent) 55%,
+      transparent);
+  opacity: 0.85;
+  transform-origin: left center;
+  animation: sweep-in 900ms var(--ease) 220ms both;
+}
+
+header h1 {
+  font-family: var(--display);
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+header h1 span {
+  /* The accent word, in the chrome colour — never a status colour. */
+  background: linear-gradient(92deg, var(--primary-accent), var(--secondary-accent));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-weight: 600;
+}
+
+/* =============================================================================================
+   PANELS
+   Flat and opaque. Depth comes from the border, the top edge-light and the shadow — all static —
+   rather than from a blur pass.
+   ============================================================================================= */
+
+.glass-panel {
+  position: relative;
+  background: linear-gradient(180deg, var(--surface-raised) 0%, var(--surface) 42%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  box-shadow: var(--shadow), var(--edge-light);
+  /* Border and shadow only: no transform, so a panel never moves while it is being read. */
+  transition: border-color var(--med) var(--ease), box-shadow var(--med) var(--ease);
+}
+
+.glass-panel:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-lift), var(--edge-light);
+}
+
+.glass-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-family: var(--display);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 15px;
+  text-transform: uppercase;
+  letter-spacing: 0.13em;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* A small accent tick before every section title — cheap, static, and it gives the panels a
+   shared signature that a plain uppercase label does not. */
+.glass-panel h2::before {
+  content: "";
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--primary-accent), var(--secondary-accent));
+  flex-shrink: 0;
+}
+
+/* =============================================================================================
+   STATUS BADGE
+   ============================================================================================= */
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-raised);
+  box-shadow: var(--edge-light);
+  white-space: nowrap;
+  transition: border-color var(--med) var(--ease), background var(--med) var(--ease);
+}
+
+.status-badge .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success-accent);
+  flex-shrink: 0;
+  /* The only thing on this screen that animates while nothing is happening. A pulse is how
+     "live" is conveyed; there is no static equivalent, and it is 7px. */
+  animation: pulse 2.4s var(--ease-in-out) infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1;    transform: scale(1); }
+  50%      { opacity: 0.35; transform: scale(0.82); }
+}
+
+/* =============================================================================================
+   STAT TILES
+   ============================================================================================= */
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 11px;
+  margin-bottom: 22px;
+}
+
+.stat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 13px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+  transition: border-color var(--fast) var(--ease),
+              background var(--fast) var(--ease),
+              transform var(--fast) var(--ease);
+  /* Each tile arrives with the panel, in order. The delay is tiny and finite. */
+  animation: rise-in 460ms var(--ease) both;
+}
+
+.stat:nth-child(1) { animation-delay: 300ms; }
+.stat:nth-child(2) { animation-delay: 340ms; }
+.stat:nth-child(3) { animation-delay: 380ms; }
+.stat:nth-child(4) { animation-delay: 420ms; }
+.stat:nth-child(5) { animation-delay: 460ms; }
+.stat:nth-child(6) { animation-delay: 500ms; }
+
+.stat:hover {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.stat__label {
+  font-size: 0.645rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.stat__value {
+  font-family: var(--mono);
+  font-size: 1.5rem;
+  font-weight: 500;
+  line-height: 1.12;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  /* Tabular figures: without this a value ticking 9 -> 10 -> 9 shifts every character beside it,
+     which on a number updating 30 times a second reads as flicker. */
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  transition: color var(--med) var(--ease);
+}
+
+.stat__value--text {
+  font-family: var(--display);
+  font-size: 1.05rem;
+  letter-spacing: 0;
+  text-transform: capitalize;
+}
+
+.stat__unit {
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+.stat__sub {
+  font-size: 0.65rem;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+/* Severity is carried by the left border AND the value colour, never by colour alone — which is
+   what keeps this readable to a colour-blind operator. */
+.stat--good  { border-left-color: var(--success-accent); }
+.stat--good  .stat__value { color: var(--success-accent); }
+.stat--warn  { border-left-color: var(--warning-accent); }
+.stat--warn  .stat__value { color: var(--warning-accent); }
+.stat--alert {
+  border-left-color: var(--danger-accent);
+  background: linear-gradient(180deg, rgba(255, 77, 94, 0.11), rgba(255, 77, 94, 0.04));
+  border-color: rgba(255, 77, 94, 0.28);
+}
+.stat--alert .stat__value { color: var(--danger-accent); }
+
+/* An alert tile breathes. This one IS idle motion, and it is justified: it marks the tile a
+   person needs to notice without looking for it, it is confined to a box-shadow on one small
+   element, and it only exists while something is actually wrong. */
+.stat--alert {
+  animation: rise-in 460ms var(--ease) both, alert-breathe 2.2s var(--ease-in-out) infinite;
+}
+
+@keyframes alert-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 77, 94, 0.0); }
+  50%      { box-shadow: 0 0 0 4px rgba(255, 77, 94, 0.10); }
+}
+
+.stage-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px;
+  margin: -12px 0 20px;
+  background: linear-gradient(180deg, rgba(255, 176, 32, 0.08), transparent);
+  border: 1px solid rgba(255, 176, 32, 0.4);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  animation: rise-in 420ms var(--ease) both;
+}
+
+.stage-breakdown__title {
+  color: var(--warning-accent);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  margin-bottom: 3px;
+}
+
+.stage-breakdown__row {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-secondary);
+}
+
+/* Legacy selectors, restyled to match so the screen is never half-redesigned. */
+.telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 11px;
+}
+
+.telemetry-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 13px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.telemetry-item:hover {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.telemetry-label {
+  font-size: 0.645rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.telemetry-value {
+  font-family: var(--mono);
+  font-size: 1.2rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.telemetry-value.accent  { color: var(--primary-accent); }
+.telemetry-value.warning { color: var(--warning-accent); }
+
+/* =============================================================================================
+   AGENTS
+   ============================================================================================= */
+
+.agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.agent-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  border-left: 3px solid var(--border-strong);
+  transition: border-color var(--fast) var(--ease),
+              background var(--fast) var(--ease),
+              transform var(--fast) var(--ease);
+  animation: rise-in 420ms var(--ease) both;
+}
+
+.agent-item:nth-child(1) { animation-delay: 320ms; }
+.agent-item:nth-child(2) { animation-delay: 350ms; }
+.agent-item:nth-child(3) { animation-delay: 380ms; }
+.agent-item:nth-child(4) { animation-delay: 410ms; }
+.agent-item:nth-child(5) { animation-delay: 440ms; }
+
+/* A 2px nudge toward the reader on hover. Small enough not to disturb a row of numbers, large
+   enough to confirm the pointer is on the row it looks like it is on. */
+.agent-item:hover {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  transform: translateX(2px);
+}
+
+.agent-item.active  { border-left-color: var(--success-accent); }
+.agent-item.warning { border-left-color: var(--warning-accent); }
+.agent-item.idle    { border-left-color: var(--text-tertiary); }
+
+.agent-name {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: 0.82rem;
+  letter-spacing: 0.01em;
+}
+
+.agent-status {
+  font-family: var(--mono);
+  font-size: 0.71rem;
+  color: var(--text-secondary);
+  text-align: right;
+}
+
+/* =============================================================================================
+   VISION FEED
+   UI-08: `object-fit: contain` letterboxes rather than stretching a portrait phone frame into a
+   landscape box. Bars are honest; silently changing the shape of the picture means every distance
+   judged by eye off it is wrong.
+   ============================================================================================= */
+
+.vision-feed-placeholder {
+  width: 100%;
+  flex: 1;
+  min-height: 420px;
+  background:
+    linear-gradient(180deg, rgba(124, 108, 255, 0.05), transparent 30%),
+    #000;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.85);
+}
+
+.vision-feed-placeholder img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  image-rendering: auto;
+  /* The first frame fades in rather than snapping from black. One transition, on arrival. */
+  animation: rise-in 380ms var(--ease) both;
+}
+
+/* UI-08: the scanner-line sweep stays gone. A cyan bar tracking down a live safety feed is
+   indistinguishable at a glance from something in the scene. */
+.scanner-line { display: none; }
+
+/* =============================================================================================
+   LOG CONSOLE
+   ============================================================================================= */
+
+.log-terminal {
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px;
+  font-family: var(--mono);
+  font-size: 0.735rem;
+  line-height: 1.58;
+  height: 220px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  /* Contain scroll chaining so reaching the end of the console does not start scrolling the page
+     underneath it. */
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.log-terminal--console {
+  height: 300px;
+  font-size: 0.715rem;
+}
+
+.log-terminal::-webkit-scrollbar { width: 9px; }
+.log-terminal::-webkit-scrollbar-track { background: transparent; }
+.log-terminal::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.log-terminal::-webkit-scrollbar-thumb:hover { background: var(--text-tertiary); background-clip: content-box; }
+
+.log-entry {
+  color: var(--text-secondary);
+  padding: 1px 7px 1px 8px;
+  border-left: 3px solid transparent;
+  border-radius: 3px;
+  /* Wrap rather than clip: a truncated stack trace is a log line that failed at its only job. */
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  transition: background var(--fast) var(--ease);
+}
+
+.log-entry:hover { background: rgba(255, 255, 255, 0.04); }
+
+.log-entry.critical {
+  color: var(--danger-accent);
+  border-left-color: var(--danger-accent);
+  background: rgba(255, 77, 94, 0.08);
+  font-weight: 500;
+}
+.log-entry.warning { color: var(--warning-accent); border-left-color: var(--warning-accent); }
+.log-entry.success { color: var(--success-accent); border-left-color: var(--success-accent); }
+.log-entry.info    { color: var(--secondary-accent); border-left-color: transparent; }
+
+.log-filters {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 9px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.log-filters button {
+  font-family: inherit;
+  font-size: 0.675rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--fast) var(--ease),
+              color var(--fast) var(--ease),
+              border-color var(--fast) var(--ease),
+              transform var(--fast) var(--ease);
+}
+
+.log-filters button:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary-edge);
+  color: var(--text-primary);
+}
+
+/* Press feedback. The detail that makes a control feel physical rather than painted on. */
+.log-filters button:active { transform: scale(0.95); }
+
+.log-filters input[type='text'] {
+  font-family: inherit;
+  font-size: 0.7rem;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  min-width: 150px;
+  flex: 1;
+  transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+
+.log-filters input[type='text']:focus {
+  outline: none;
+  border-color: var(--primary-accent);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.log-filters input[type='text']::placeholder { color: var(--text-tertiary); }
+
+.console-jump {
+  display: block;
+  width: 100%;
+  margin-bottom: 7px;
+  padding: 6px;
+  font-family: var(--display);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #fff;
+  background: linear-gradient(180deg, var(--primary-accent), #6355e6);
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  box-shadow: 0 6px 18px -8px var(--primary-accent), var(--edge-light);
+  transition: transform var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+
+.console-jump:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px -8px var(--primary-accent), var(--edge-light);
+}
+
+.console-jump:active { transform: translateY(0) scale(0.99); }
+
+/* =============================================================================================
+   MOTION PREFERENCE
+   Everything above is decorative. Honour the OS setting rather than overriding it — this is a
+   screen someone with vestibular sensitivity may watch for a whole shift. Note that `both` fill
+   mode means suppressing the animations still leaves every element at its final state, so the
+   layout is complete and correct with no motion at all.
+   ============================================================================================= */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

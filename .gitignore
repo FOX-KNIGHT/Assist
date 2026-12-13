@@ -1,0 +1,41 @@
+# OS & Editor files
+.DS_Store
+Thumbs.db
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Built mobile binaries & Android Gradle build outputs
+*.apk
+*.aab
+*.keystore
+*.jks
+key.properties
+admin_app/android/build/
+blind app/android/build/
+
+# Runtime logs, crash dumps, and local databases/backups
+Brand_New_Day-main/logs/*.log
+Brand_New_Day-main/python_engine/llama.log
+Brand_New_Day-main/crash_dump_*.json
+Brand_New_Day-main/rust_governance/crash_dump_*.json
+Brand_New_Day-main/python_engine/chroma_db*/
+Brand_New_Day-main/face_recognition_service/gallery.json
+Brand_New_Day-main/face_recognition_service/gallery.json.raw-backup
+
+# Graphify internal caches and machine-specific path markers
+graphify-out/cache/
+graphify-out/.graphify_python
+graphify-out/.graphify_root
+graphify-out/.graphify_labels.json

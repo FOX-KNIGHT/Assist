@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- viewport-fit=cover + the safe-area insets in styles.css keep the controls clear of the
+     notch and the home indicator when this is opened full-screen on a phone. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Guardian — location</title>
+
+<!-- Leaflet. Pinned, with SRI, because this panel is opened on a phone over the LAN and a
+     silently-swapped map library is not something the operator could notice. -->
+<link rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin="">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- Gate. The panel holds a live location; it does not open without the dashboard key. -->
+<div id="gate" class="gate">
+  <form class="gate-card" id="gate-form">
+    <h1>Guardian</h1>
+    <p class="gate-sub">Live location for the assisted user.</p>
+    <label for="gate-key">Dashboard key</label>
+    <input id="gate-key" type="password" autocomplete="current-password"
+           placeholder="DASHBOARD_API_KEY" required>
+    <button type="submit">Connect</button>
+    <p class="gate-err" id="gate-err" hidden></p>
+    <p class="gate-note">
+      This is the <code>DASHBOARD_API_KEY</code> from the engine's <code>.env</code>.
+      It is kept in this browser only.
+    </p>
+  </form>
+</div>
+
+<div id="app" class="app" hidden>
+
+  <!-- Emergency banner. Sits above the map, not inside the panel, because it must be the first
+       thing seen on a phone held at arm's length. -->
+  <div id="alert-banner" class="alert-banner" role="alert" hidden>
+    <span class="alert-dot" aria-hidden="true"></span>
+    <div class="alert-text">
+      <strong id="alert-title">Emergency</strong>
+      <span id="alert-detail"></span>
+    </div>
+    <button id="alert-dismiss" class="alert-dismiss" type="button" aria-label="Dismiss alert">Dismiss</button>
+  </div>
+
+  <main class="stage">
+    <div id="map" role="application" aria-label="Map showing the assisted user's location"></div>
+
+    <div class="map-controls">
+      <button id="btn-follow" class="chip chip-active" type="button" aria-pressed="true">
+        Following
+      </button>
+      <button id="btn-center" class="chip" type="button">Centre</button>
+    </div>
+  </main>
+
+  <!-- Bottom sheet on phones, side rail on desktop. Same markup, laid out by CSS. -->
+  <aside class="panel">
+    <header class="panel-head">
+      <span id="link-dot" class="dot dot-stale" aria-hidden="true"></span>
+      <span id="link-text" class="link-text">Connecting…</span>
+      <button id="btn-signout" class="ghost" type="button">Sign out</button>
+    </header>
+
+    <!-- Fix age leads, ahead of the coordinates. A position is only as good as how old it is,
+         and this is the number that tells the operator whether to trust the dot. -->
+    <div class="readout">
+      <div class="metric metric-lead">
+        <span class="metric-label">Fix age</span>
+        <span class="metric-value" id="m-age">—</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Accuracy</span>
+        <span class="metric-value" id="m-acc">—</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Speed</span>
+        <span class="metric-value" id="m-speed">—</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Heading</span>
+        <span class="metric-value" id="m-bearing">—</span>
+      </div>
+    </div>
+
+    <dl class="detail">
+      <div><dt>Coordinates</dt><dd id="m-coords">—</dd></div>
+      <div><dt>Source</dt><dd id="m-source">—</dd></div>
+      <div><dt>Motion</dt><dd id="m-motion">—</dd></div>
+      <div><dt>Battery</dt><dd id="m-battery">—</dd></div>
+    </dl>
+
+    <p class="disclaimer" id="disclaimer">
+      A phone GNSS fix is accurate to roughly 3–5 m and is worse indoors. The shaded circle is
+      the reported accuracy, not a guarantee.
+    </p>
+  </aside>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+        crossorigin=""></script>
+<script src="app.js"></script>
+</body>
+</html>

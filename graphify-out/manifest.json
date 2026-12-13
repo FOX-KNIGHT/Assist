@@ -1,0 +1,1232 @@
+{
+  "Brand_New_Day-main/BlindAssistant.sln": {
+    "mtime": 1788103604.6496992,
+    "seen": 1788185695.7349317,
+    "ast_hash": "a6305afefdc78cbb6d918cf9afc42ec7",
+    "semantic_hash": "a6305afefdc78cbb6d918cf9afc42ec7"
+  },
+  "Brand_New_Day-main/BlindAssistant/BlindAssistant_Headless.cpp": {
+    "mtime": 1788103604.8534677,
+    "seen": 1788185695.7349317,
+    "ast_hash": "8e4bd7b5373f6c783058e46c58b6182e",
+    "semantic_hash": "8e4bd7b5373f6c783058e46c58b6182e"
+  },
+  "Brand_New_Day-main/BlindAssistant/BlindAssistant_VC.cpp": {
+    "mtime": 1788103604.817328,
+    "seen": 1788185695.7349317,
+    "ast_hash": "daab3d7977aa55db9d1c459ecff8ef90",
+    "semantic_hash": "daab3d7977aa55db9d1c459ecff8ef90"
+  },
+  "Brand_New_Day-main/BlindAssistant/HybridVisionEngine.cpp": {
+    "mtime": 1788103604.780213,
+    "seen": 1788185695.7349317,
+    "ast_hash": "5104e8571417ac42c36516d64d2c44df",
+    "semantic_hash": "5104e8571417ac42c36516d64d2c44df"
+  },
+  "Brand_New_Day-main/BlindAssistant/HybridVisionEngine.h": {
+    "mtime": 1788103604.7712119,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9b3bf9611acc3157824da6962e2d5d4a",
+    "semantic_hash": "9b3bf9611acc3157824da6962e2d5d4a"
+  },
+  "Brand_New_Day-main/BlindAssistant/KalmanTracker.cpp": {
+    "mtime": 1788103604.8103292,
+    "seen": 1788185695.7349317,
+    "ast_hash": "590dcd323d50ec85129199d5d37dd0ef",
+    "semantic_hash": "590dcd323d50ec85129199d5d37dd0ef"
+  },
+  "Brand_New_Day-main/BlindAssistant/KalmanTracker.h": {
+    "mtime": 1788103604.8275366,
+    "seen": 1788185695.7349317,
+    "ast_hash": "8e74e52b460c1d40f537744029420198",
+    "semantic_hash": "8e74e52b460c1d40f537744029420198"
+  },
+  "Brand_New_Day-main/BlindAssistant/KinematicsEngine.cpp": {
+    "mtime": 1788103604.8321633,
+    "seen": 1788185695.7349317,
+    "ast_hash": "8dc208c8d07ccc822b592a2b29a50d4c",
+    "semantic_hash": "8dc208c8d07ccc822b592a2b29a50d4c"
+  },
+  "Brand_New_Day-main/BlindAssistant/KinematicsEngine.h": {
+    "mtime": 1788103604.8415322,
+    "seen": 1788185695.7349317,
+    "ast_hash": "67fca308d5bd177ea7de878c9ad93383",
+    "semantic_hash": "67fca308d5bd177ea7de878c9ad93383"
+  },
+  "Brand_New_Day-main/BlindAssistant/OccupancyGrid.cpp": {
+    "mtime": 1788103604.7582116,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9642a699ebdcf3cb7f50818a08299f2a",
+    "semantic_hash": "9642a699ebdcf3cb7f50818a08299f2a"
+  },
+  "Brand_New_Day-main/BlindAssistant/OccupancyGrid.h": {
+    "mtime": 1788103604.8053286,
+    "seen": 1788185695.7349317,
+    "ast_hash": "1a6e928fe8b32648d88fa10a4c496d58",
+    "semantic_hash": "1a6e928fe8b32648d88fa10a4c496d58"
+  },
+  "Brand_New_Day-main/BlindAssistant/SafetyConstants.h": {
+    "mtime": 1788103604.836532,
+    "seen": 1788185695.7349317,
+    "ast_hash": "ecc470218f790d437030d6b660c77c34",
+    "semantic_hash": "ecc470218f790d437030d6b660c77c34"
+  },
+  "Brand_New_Day-main/BlindAssistant/VerifyPipeline.cpp": {
+    "mtime": 1788103604.858737,
+    "seen": 1788185695.7349317,
+    "ast_hash": "45a090c94ce75e4174e595a0e3413b13",
+    "semantic_hash": "45a090c94ce75e4174e595a0e3413b13"
+  },
+  "Brand_New_Day-main/BlindAssistant/VerifyPipeline.h": {
+    "mtime": 1788103604.7902174,
+    "seen": 1788185695.7349317,
+    "ast_hash": "0aeb371109662735f6e02a974c1d38fd",
+    "semantic_hash": "0aeb371109662735f6e02a974c1d38fd"
+  },
+  "Brand_New_Day-main/BlindAssistant/VoiceGuidance.cpp": {
+    "mtime": 1788103604.8224368,
+    "seen": 1788185695.7349317,
+    "ast_hash": "0273862e2f2b144f984af017c11d8c2e",
+    "semantic_hash": "0273862e2f2b144f984af017c11d8c2e"
+  },
+  "Brand_New_Day-main/BlindAssistant/VoiceGuidance.h": {
+    "mtime": 1788103604.7968075,
+    "seen": 1788185695.7349317,
+    "ast_hash": "fb9fff95200209cb2a331224f824c395",
+    "semantic_hash": "fb9fff95200209cb2a331224f824c395"
+  },
+  "Brand_New_Day-main/BlindAssistant/blind_vision.cpp": {
+    "mtime": 1788104313.1425962,
+    "seen": 1788185695.7349317,
+    "ast_hash": "f6313c5792a83e14545d1f82270fd80e",
+    "semantic_hash": "f6313c5792a83e14545d1f82270fd80e"
+  },
+  "Brand_New_Day-main/compile_and_run.py": {
+    "mtime": 1788103604.2311342,
+    "seen": 1788185695.7349317,
+    "ast_hash": "be9a53b2c0cc10ef4c6040fa3ae09d56",
+    "semantic_hash": "be9a53b2c0cc10ef4c6040fa3ae09d56"
+  },
+  "Brand_New_Day-main/docs/feature_matrix.json": {
+    "mtime": 1788106861.5157652,
+    "seen": 1788185695.7349317,
+    "ast_hash": "3f4fc5a5678cb7aa7c05e537056c617b",
+    "semantic_hash": "3f4fc5a5678cb7aa7c05e537056c617b"
+  },
+  "Brand_New_Day-main/download_models.py": {
+    "mtime": 1788103604.6696975,
+    "seen": 1788185695.7349317,
+    "ast_hash": "5d48bce38a84aff5c350e0f698e00733",
+    "semantic_hash": "5d48bce38a84aff5c350e0f698e00733"
+  },
+  "Brand_New_Day-main/face_recognition_service/embedder.py": {
+    "mtime": 1788103604.7362118,
+    "seen": 1788185695.7349317,
+    "ast_hash": "aacd8e5271267b8a7aab67d715a9c01e",
+    "semantic_hash": "aacd8e5271267b8a7aab67d715a9c01e"
+  },
+  "Brand_New_Day-main/face_recognition_service/gallery.py": {
+    "mtime": 1788103604.7112114,
+    "seen": 1788185695.7349317,
+    "ast_hash": "65d9e04ec57bd4b61cf587710d3b781a",
+    "semantic_hash": "65d9e04ec57bd4b61cf587710d3b781a"
+  },
+  "Brand_New_Day-main/face_recognition_service/pyproject.toml": {
+    "mtime": 1788103604.7242115,
+    "seen": 1788185695.7349317,
+    "ast_hash": "e82b7b6916355f2e78d799924b706216",
+    "semantic_hash": "e82b7b6916355f2e78d799924b706216"
+  },
+  "Brand_New_Day-main/face_recognition_service/service.py": {
+    "mtime": 1788103604.7032127,
+    "seen": 1788185695.7349317,
+    "ast_hash": "99c2d2f2ae9cdb99aecbfab6e407ac05",
+    "semantic_hash": "99c2d2f2ae9cdb99aecbfab6e407ac05"
+  },
+  "Brand_New_Day-main/features.json": {
+    "mtime": 1788106115.1049156,
+    "seen": 1788185695.7349317,
+    "ast_hash": "8ea20845fdde149a2d20e16daa2e8095",
+    "semantic_hash": "8ea20845fdde149a2d20e16daa2e8095"
+  },
+  "Brand_New_Day-main/julia_engine/benchmark_memory.jl": {
+    "mtime": 1788103606.2698095,
+    "seen": 1788185695.7349317,
+    "ast_hash": "0f831f77b9afe91937f6b8d54b264a6a",
+    "semantic_hash": "0f831f77b9afe91937f6b8d54b264a6a"
+  },
+  "Brand_New_Day-main/julia_engine/bridge.jl": {
+    "mtime": 1788113083.5147407,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9417eb0829a785bf7cfc273726abaced",
+    "semantic_hash": "9417eb0829a785bf7cfc273726abaced"
+  },
+  "Brand_New_Day-main/julia_engine/kalman_physics.jl": {
+    "mtime": 1788103606.257482,
+    "seen": 1788185695.7349317,
+    "ast_hash": "55b8e37725ec9a07149a485b1d250cf0",
+    "semantic_hash": "55b8e37725ec9a07149a485b1d250cf0"
+  },
+  "Brand_New_Day-main/julia_engine/social_force.jl": {
+    "mtime": 1788103606.2753284,
+    "seen": 1788185695.7349317,
+    "ast_hash": "2f4f576ae1136f2f00da7a49f6983aac",
+    "semantic_hash": "2f4f576ae1136f2f00da7a49f6983aac"
+  },
+  "Brand_New_Day-main/julia_engine/test_physics.jl": {
+    "mtime": 1788103606.248638,
+    "seen": 1788185695.7349317,
+    "ast_hash": "93ba705663b38ebea32a0ce9e7bb21a8",
+    "semantic_hash": "93ba705663b38ebea32a0ce9e7bb21a8"
+  },
+  "Brand_New_Day-main/python_engine/agents.py": {
+    "mtime": 1788103604.9582396,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9205bdab39251a7de94bba95aa4dcde1",
+    "semantic_hash": "9205bdab39251a7de94bba95aa4dcde1"
+  },
+  "Brand_New_Day-main/python_engine/audio.py": {
+    "mtime": 1788104154.5150678,
+    "seen": 1788185695.7349317,
+    "ast_hash": "83ced87c850ddbcfb461ee931bfe22be",
+    "semantic_hash": "83ced87c850ddbcfb461ee931bfe22be"
+  },
+  "Brand_New_Day-main/python_engine/bridges/eeg_bridge.py": {
+    "mtime": 1788103605.1302903,
+    "seen": 1788185695.7349317,
+    "ast_hash": "39640da8aed2593583efc9c4365a40b4",
+    "semantic_hash": "39640da8aed2593583efc9c4365a40b4"
+  },
+  "Brand_New_Day-main/python_engine/bridges/gps_bridge.py": {
+    "mtime": 1788103605.1030374,
+    "seen": 1788185695.7349317,
+    "ast_hash": "44670deb986dc615035ffb5e717ea5d1",
+    "semantic_hash": "44670deb986dc615035ffb5e717ea5d1"
+  },
+  "Brand_New_Day-main/python_engine/bridges/imu_bridge.py": {
+    "mtime": 1788103605.1212883,
+    "seen": 1788185695.7349317,
+    "ast_hash": "ff7908d1c8eb168a74c9ae3c4caf1453",
+    "semantic_hash": "ff7908d1c8eb168a74c9ae3c4caf1453"
+  },
+  "Brand_New_Day-main/python_engine/bridges/lidar_bridge.py": {
+    "mtime": 1788103605.1122894,
+    "seen": 1788185695.7349317,
+    "ast_hash": "1b975e7606ea13d9d51c24d7304a50cc",
+    "semantic_hash": "1b975e7606ea13d9d51c24d7304a50cc"
+  },
+  "Brand_New_Day-main/python_engine/bridges/phone_bridge_process.py": {
+    "mtime": 1788103605.0933425,
+    "seen": 1788185695.7349317,
+    "ast_hash": "94cc93483b09cc69fe02f3e510381156",
+    "semantic_hash": "94cc93483b09cc69fe02f3e510381156"
+  },
+  "Brand_New_Day-main/python_engine/calibrate_camera.py": {
+    "mtime": 1788103605.0017643,
+    "seen": 1788185695.7349317,
+    "ast_hash": "aff759b1d4153c08ed5a6f5eb92b8071",
+    "semantic_hash": "aff759b1d4153c08ed5a6f5eb92b8071"
+  },
+  "Brand_New_Day-main/python_engine/llm_factory.py": {
+    "mtime": 1788103604.8998053,
+    "seen": 1788185695.7349317,
+    "ast_hash": "fc547f4922f41c95d44985f76f14c6bc",
+    "semantic_hash": "fc547f4922f41c95d44985f76f14c6bc"
+  },
+  "Brand_New_Day-main/python_engine/main.py": {
+    "mtime": 1788114135.1944876,
+    "seen": 1788185695.7349317,
+    "ast_hash": "029b08fa4c163dce52a9cd89497ebbca",
+    "semantic_hash": "029b08fa4c163dce52a9cd89497ebbca"
+  },
+  "Brand_New_Day-main/python_engine/memory_consolidation.py": {
+    "mtime": 1788103605.0107634,
+    "seen": 1788185695.7349317,
+    "ast_hash": "b5c7bccdd1654093e9d22dbc4613c0bf",
+    "semantic_hash": "b5c7bccdd1654093e9d22dbc4613c0bf"
+  },
+  "Brand_New_Day-main/python_engine/mic_listener.py": {
+    "mtime": 1788103604.923014,
+    "seen": 1788185695.7349317,
+    "ast_hash": "d3d73ae20222ef80605f36c787581575",
+    "semantic_hash": "d3d73ae20222ef80605f36c787581575"
+  },
+  "Brand_New_Day-main/python_engine/mock_cpp_publisher.py": {
+    "mtime": 1788103605.0289326,
+    "seen": 1788185695.7349317,
+    "ast_hash": "c092ee4fb6ac896c3eef1545a817f315",
+    "semantic_hash": "c092ee4fb6ac896c3eef1545a817f315"
+  },
+  "Brand_New_Day-main/python_engine/mock_dashboard_subscriber.py": {
+    "mtime": 1788103605.0563378,
+    "seen": 1788185695.7349317,
+    "ast_hash": "3e296cc47b48ff745f1973957784d9b7",
+    "semantic_hash": "3e296cc47b48ff745f1973957784d9b7"
+  },
+  "Brand_New_Day-main/python_engine/mock_julia_server.py": {
+    "mtime": 1788103605.046339,
+    "seen": 1788185695.7349317,
+    "ast_hash": "1198f233776931b98c94aa499ad7141a",
+    "semantic_hash": "1198f233776931b98c94aa499ad7141a"
+  },
+  "Brand_New_Day-main/python_engine/model_paths.py": {
+    "mtime": 1788103605.0653374,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9991ef2d2f5bf708fb02027447594bc8",
+    "semantic_hash": "9991ef2d2f5bf708fb02027447594bc8"
+  },
+  "Brand_New_Day-main/python_engine/motion_state.py": {
+    "mtime": 1788104465.980309,
+    "seen": 1788185695.7349317,
+    "ast_hash": "757fb8bebaf0f2217cafdca365281f33",
+    "semantic_hash": "757fb8bebaf0f2217cafdca365281f33"
+  },
+  "Brand_New_Day-main/python_engine/perception.py": {
+    "mtime": 1788103604.8814595,
+    "seen": 1788185695.7349317,
+    "ast_hash": "d4db9f3f6249d7845ba2cea4e7a0c27b",
+    "semantic_hash": "d4db9f3f6249d7845ba2cea4e7a0c27b"
+  },
+  "Brand_New_Day-main/python_engine/phone_audio_client.py": {
+    "mtime": 1788104038.1068192,
+    "seen": 1788185695.7349317,
+    "ast_hash": "e51a7b5b4074e8997542663c8d7d5479",
+    "semantic_hash": "e51a7b5b4074e8997542663c8d7d5479"
+  },
+  "Brand_New_Day-main/python_engine/physical_hardware_client.py": {
+    "mtime": 1788103604.9752433,
+    "seen": 1788185695.7349317,
+    "ast_hash": "383eedd32ebf2636976500022ee8895d",
+    "semantic_hash": "383eedd32ebf2636976500022ee8895d"
+  },
+  "Brand_New_Day-main/python_engine/rag.py": {
+    "mtime": 1788103605.074339,
+    "seen": 1788185695.7349317,
+    "ast_hash": "88d161fa43a50535ad4d9a6554cc6004",
+    "semantic_hash": "88d161fa43a50535ad4d9a6554cc6004"
+  },
+  "Brand_New_Day-main/python_engine/routing.py": {
+    "mtime": 1788103604.9410114,
+    "seen": 1788185695.7349317,
+    "ast_hash": "43d0d697683fbfa93d4dc8929a05da9a",
+    "semantic_hash": "43d0d697683fbfa93d4dc8929a05da9a"
+  },
+  "Brand_New_Day-main/python_engine/scenarios/indoor_layout.json": {
+    "mtime": 1788103605.142289,
+    "seen": 1788185695.7349317,
+    "ast_hash": "0d581e6c07d9dfe236312576f8d5d614",
+    "semantic_hash": "0d581e6c07d9dfe236312576f8d5d614"
+  },
+  "Brand_New_Day-main/python_engine/setup.py": {
+    "mtime": 1788103604.9842448,
+    "seen": 1788185695.7349317,
+    "ast_hash": "3f058cd20ff10580b654b6bd5340d3d3",
+    "semantic_hash": "3f058cd20ff10580b654b6bd5340d3d3"
+  },
+  "Brand_New_Day-main/python_engine/test_phase0_websocket.py": {
+    "mtime": 1788103604.9932444,
+    "seen": 1788185695.7349317,
+    "ast_hash": "283146d4c17d9cea252f8a35ce070485",
+    "semantic_hash": "283146d4c17d9cea252f8a35ce070485"
+  },
+  "Brand_New_Day-main/python_engine/test_phase1.py": {
+    "mtime": 1788103604.8910384,
+    "seen": 1788185695.7349317,
+    "ast_hash": "96a08106867869e38f5b5c89cb86d5f4",
+    "semantic_hash": "96a08106867869e38f5b5c89cb86d5f4"
+  },
+  "Brand_New_Day-main/python_engine/tests/__init__.py": {
+    "mtime": 1788103605.1662903,
+    "seen": 1788185695.7349317,
+    "ast_hash": "68958d8acb96524412d1850423907800",
+    "semantic_hash": "68958d8acb96524412d1850423907800"
+  },
+  "Brand_New_Day-main/python_engine/tests/fixtures/real_session_header.json": {
+    "mtime": 1788103605.2903912,
+    "seen": 1788185695.7349317,
+    "ast_hash": "d2eecd36051a6f87e3f99a21f3fb644f",
+    "semantic_hash": "d2eecd36051a6f87e3f99a21f3fb644f"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_agents.py": {
+    "mtime": 1788103605.2370598,
+    "seen": 1788185695.7349317,
+    "ast_hash": "73455c5f57eed86bd9fdce7450f21720",
+    "semantic_hash": "73455c5f57eed86bd9fdce7450f21720"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_blueprint_features.py": {
+    "mtime": 1788103605.2644358,
+    "seen": 1788185695.7349317,
+    "ast_hash": "f1554acbcdce2a38cb2ce2cfac4d342d",
+    "semantic_hash": "f1554acbcdce2a38cb2ce2cfac4d342d"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_critical_paths.py": {
+    "mtime": 1788103605.2021964,
+    "seen": 1788185695.7349317,
+    "ast_hash": "3ee9c800e7b712a7a2ec48484eb1c8b5",
+    "semantic_hash": "3ee9c800e7b712a7a2ec48484eb1c8b5"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_feature_matrix.py": {
+    "mtime": 1788106428.0540912,
+    "seen": 1788185695.7349317,
+    "ast_hash": "45eb6218b9f6bd5764e389923e24ea17",
+    "semantic_hash": "45eb6218b9f6bd5764e389923e24ea17"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_hrtf_spatialization.py": {
+    "mtime": 1788103605.2221956,
+    "seen": 1788185695.7349317,
+    "ast_hash": "0db00b9c1ff5902ca6dd51b38fb8f490",
+    "semantic_hash": "0db00b9c1ff5902ca6dd51b38fb8f490"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_log_severity.py": {
+    "mtime": 1788103605.1934698,
+    "seen": 1788185695.7349317,
+    "ast_hash": "25a861518e1549a60041f005b151aed3",
+    "semantic_hash": "25a861518e1549a60041f005b151aed3"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_mic_listener.py": {
+    "mtime": 1788103605.212196,
+    "seen": 1788185695.7349317,
+    "ast_hash": "f3a54d6cebd50fb5d37b1aea685b9da2",
+    "semantic_hash": "f3a54d6cebd50fb5d37b1aea685b9da2"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_motion_state.py": {
+    "mtime": 1788113384.5197415,
+    "seen": 1788185695.7349317,
+    "ast_hash": "88bd929412a6d20d391a6dd36f69da9e",
+    "semantic_hash": "88bd929412a6d20d391a6dd36f69da9e"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_native_build.py": {
+    "mtime": 1788103605.1562884,
+    "seen": 1788185695.7349317,
+    "ast_hash": "b1057fc543ef441dbd3abea720e87a65",
+    "semantic_hash": "b1057fc543ef441dbd3abea720e87a65"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_phone_audio_client.py": {
+    "mtime": 1788103605.251305,
+    "seen": 1788185695.7349317,
+    "ast_hash": "c79f570844491bdec346becba7f26dec",
+    "semantic_hash": "c79f570844491bdec346becba7f26dec"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_phone_audio_pipeline.py": {
+    "mtime": 1788108646.853895,
+    "seen": 1788185695.7349317,
+    "ast_hash": "341cfd27c1b2a0707f41d86560ee5402",
+    "semantic_hash": "341cfd27c1b2a0707f41d86560ee5402"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_phone_bridge.py": {
+    "mtime": 1788103605.1841915,
+    "seen": 1788185695.7349317,
+    "ast_hash": "dbc898d4a7408314286c182d5ec3aa3f",
+    "semantic_hash": "dbc898d4a7408314286c182d5ec3aa3f"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_rag.py": {
+    "mtime": 1788103605.2763271,
+    "seen": 1788185695.7349317,
+    "ast_hash": "ee93858125e15277986f5bb35465269d",
+    "semantic_hash": "ee93858125e15277986f5bb35465269d"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_safety_regressions.py": {
+    "mtime": 1788103605.175289,
+    "seen": 1788185695.7349317,
+    "ast_hash": "a08de60b62bad7e51259e34cf1ad8113",
+    "semantic_hash": "a08de60b62bad7e51259e34cf1ad8113"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_system_log_hub.py": {
+    "mtime": 1788114027.7166457,
+    "seen": 1788185695.7349317,
+    "ast_hash": "2f6a4c3a23edebf93c887278a199ef15",
+    "semantic_hash": "2f6a4c3a23edebf93c887278a199ef15"
+  },
+  "Brand_New_Day-main/python_engine/tests/test_video_and_latency.py": {
+    "mtime": 1788106912.7463334,
+    "seen": 1788185695.7349317,
+    "ast_hash": "050f9935a7060fb65d7ee3a92210b047",
+    "semantic_hash": "050f9935a7060fb65d7ee3a92210b047"
+  },
+  "Brand_New_Day-main/python_engine/vision.py": {
+    "mtime": 1788103605.0369363,
+    "seen": 1788185695.7349317,
+    "ast_hash": "03a4f145aa8aa2e827534f3d7ed923c7",
+    "semantic_hash": "03a4f145aa8aa2e827534f3d7ed923c7"
+  },
+  "Brand_New_Day-main/python_engine/vision_source.py": {
+    "mtime": 1788106965.4115968,
+    "seen": 1788185695.7349317,
+    "ast_hash": "c0b56f315dbda1bfdee70a9bd94ddc76",
+    "semantic_hash": "c0b56f315dbda1bfdee70a9bd94ddc76"
+  },
+  "Brand_New_Day-main/rust_governance/Cargo.toml": {
+    "mtime": 1788103606.18396,
+    "seen": 1788185695.7349317,
+    "ast_hash": "a23601a2d14c68dee44eaef634f01672",
+    "semantic_hash": "a23601a2d14c68dee44eaef634f01672"
+  },
+  "Brand_New_Day-main/rust_governance/crash_dump_confidence_critical_1788104809.json": {
+    "mtime": 1788104809.1052208,
+    "seen": 1788185695.7349317,
+    "ast_hash": "f064ada1e445da3f09b84e8cc97051d4",
+    "semantic_hash": "f064ada1e445da3f09b84e8cc97051d4"
+  },
+  "Brand_New_Day-main/rust_governance/src/blackbox.rs": {
+    "mtime": 1788103606.2247272,
+    "seen": 1788185695.7349317,
+    "ast_hash": "2a5a6cf9b145e460b30081581c1ae88c",
+    "semantic_hash": "2a5a6cf9b145e460b30081581c1ae88c"
+  },
+  "Brand_New_Day-main/rust_governance/src/energy.rs": {
+    "mtime": 1788103606.1953669,
+    "seen": 1788185695.7349317,
+    "ast_hash": "8a5eab3e931baf8f6f7a23bd96dc95f2",
+    "semantic_hash": "8a5eab3e931baf8f6f7a23bd96dc95f2"
+  },
+  "Brand_New_Day-main/rust_governance/src/main.rs": {
+    "mtime": 1788104777.3937626,
+    "seen": 1788185695.7349317,
+    "ast_hash": "896e18f3306a2eee8cef61a5ce1fcb8c",
+    "semantic_hash": "896e18f3306a2eee8cef61a5ce1fcb8c"
+  },
+  "Brand_New_Day-main/rust_governance/src/privacy.rs": {
+    "mtime": 1788103606.2312393,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9625c564549b86fbdad9a8d20bb9bea6",
+    "semantic_hash": "9625c564549b86fbdad9a8d20bb9bea6"
+  },
+  "Brand_New_Day-main/rust_governance/src/sanity.rs": {
+    "mtime": 1788103606.204564,
+    "seen": 1788185695.7349317,
+    "ast_hash": "d3f354e7a53f30395ceae4d4259b5577",
+    "semantic_hash": "d3f354e7a53f30395ceae4d4259b5577"
+  },
+  "Brand_New_Day-main/rust_governance/src/telemetry.rs": {
+    "mtime": 1788103606.2383633,
+    "seen": 1788185695.7349317,
+    "ast_hash": "3215c0c3bed9386ed08af9f78fb19f79",
+    "semantic_hash": "3215c0c3bed9386ed08af9f78fb19f79"
+  },
+  "Brand_New_Day-main/rust_governance/src/xai.rs": {
+    "mtime": 1788103606.211573,
+    "seen": 1788185695.7349317,
+    "ast_hash": "a775cb4afac4583b24b3120d0dc374f3",
+    "semantic_hash": "a775cb4afac4583b24b3120d0dc374f3"
+  },
+  "Brand_New_Day-main/scan_features.py": {
+    "mtime": 1788103604.2471342,
+    "seen": 1788185695.7349317,
+    "ast_hash": "f0e23d3446bdfdf48fc67a9bc59f7105",
+    "semantic_hash": "f0e23d3446bdfdf48fc67a9bc59f7105"
+  },
+  "Brand_New_Day-main/test_ipc_smoke.py": {
+    "mtime": 1788103604.69171,
+    "seen": 1788185695.7349317,
+    "ast_hash": "6afbdd69618d85d9fb57881c66398035",
+    "semantic_hash": "6afbdd69618d85d9fb57881c66398035"
+  },
+  "Brand_New_Day-main/tools/audio_loopback_check.py": {
+    "mtime": 1788108460.4868495,
+    "seen": 1788185695.7349317,
+    "ast_hash": "0aaa59fe2a6247809645e04b26ecff49",
+    "semantic_hash": "0aaa59fe2a6247809645e04b26ecff49"
+  },
+  "Brand_New_Day-main/tools/phone_preflight.py": {
+    "mtime": 1788108407.57451,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9b58ab85330dfaf717f717e50fd6d938",
+    "semantic_hash": "9b58ab85330dfaf717f717e50fd6d938"
+  },
+  "Brand_New_Day-main/tools/phone_viewer.py": {
+    "mtime": 1788103606.1734362,
+    "seen": 1788185695.7349317,
+    "ast_hash": "986888f4f2d72c3f1b1731fe867a2a2e",
+    "semantic_hash": "986888f4f2d72c3f1b1731fe867a2a2e"
+  },
+  "Brand_New_Day-main/ui_dashboard/.oxlintrc.json": {
+    "mtime": 1788103605.8663182,
+    "seen": 1788185695.7349317,
+    "ast_hash": "029f4905006c1fffd96bc863e2d98d3e",
+    "semantic_hash": "029f4905006c1fffd96bc863e2d98d3e"
+  },
+  "Brand_New_Day-main/ui_dashboard/package.json": {
+    "mtime": 1788103605.850918,
+    "seen": 1788185695.7349317,
+    "ast_hash": "ef325ae81b781c4a53d30f8c28db4a61",
+    "semantic_hash": "ef325ae81b781c4a53d30f8c28db4a61"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/App.tsx": {
+    "mtime": 1788106742.7543783,
+    "seen": 1788185695.7349317,
+    "ast_hash": "53d21488ac69ee3fa802825fdbfc72a4",
+    "semantic_hash": "53d21488ac69ee3fa802825fdbfc72a4"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/AgentsCard.tsx": {
+    "mtime": 1788103605.992761,
+    "seen": 1788185695.7349317,
+    "ast_hash": "5df1e7045e7aae5e2946e1513b89b34d",
+    "semantic_hash": "5df1e7045e7aae5e2946e1513b89b34d"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/AuthGate.tsx": {
+    "mtime": 1788103605.985239,
+    "seen": 1788185695.7349317,
+    "ast_hash": "29a509844d6bd88de91b740abc895c58",
+    "semantic_hash": "29a509844d6bd88de91b740abc895c58"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/CaregiverControls.tsx": {
+    "mtime": 1788103605.9573057,
+    "seen": 1788185695.7349317,
+    "ast_hash": "a7509c91726f28d0be9dd40193f74036",
+    "semantic_hash": "a7509c91726f28d0be9dd40193f74036"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/DebriefLists.tsx": {
+    "mtime": 1788103605.9373806,
+    "seen": 1788185695.7349317,
+    "ast_hash": "526cd3e81dbcafef22f0a53a17cc7ac4",
+    "semantic_hash": "526cd3e81dbcafef22f0a53a17cc7ac4"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/FaceCard.tsx": {
+    "mtime": 1788103606.0171547,
+    "seen": 1788185695.7349317,
+    "ast_hash": "2ef0cd310e789be8771fa2ad9a13977b",
+    "semantic_hash": "2ef0cd310e789be8771fa2ad9a13977b"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/HonestyBar.tsx": {
+    "mtime": 1788103606.0235395,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9022bdabbd674ae8b670f81a5e49de38",
+    "semantic_hash": "9022bdabbd674ae8b670f81a5e49de38"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/Icon.tsx": {
+    "mtime": 1788103605.9643993,
+    "seen": 1788185695.7349317,
+    "ast_hash": "878199cf82f5f23231502ba80b9add40",
+    "semantic_hash": "878199cf82f5f23231502ba80b9add40"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/MemoryCard.tsx": {
+    "mtime": 1788103606.0092359,
+    "seen": 1788185695.7349317,
+    "ast_hash": "1b86bda863a46d7d725b3d7d7b24cb3a",
+    "semantic_hash": "1b86bda863a46d7d725b3d7d7b24cb3a"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/Overlays.tsx": {
+    "mtime": 1788103605.9512055,
+    "seen": 1788185695.7349317,
+    "ast_hash": "65280e1e88e6101711a9b8506018a41c",
+    "semantic_hash": "65280e1e88e6101711a9b8506018a41c"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/ReasoningTrail.tsx": {
+    "mtime": 1788103605.9791765,
+    "seen": 1788185695.7349317,
+    "ast_hash": "71875f0c8179efff8cd774c95c4efb2c",
+    "semantic_hash": "71875f0c8179efff8cd774c95c4efb2c"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/StatusSpine.tsx": {
+    "mtime": 1788103605.9237132,
+    "seen": 1788185695.7349317,
+    "ast_hash": "ece05febc0686e7cd38cad794d16fd57",
+    "semantic_hash": "ece05febc0686e7cd38cad794d16fd57"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/TopBar.tsx": {
+    "mtime": 1788103605.9721794,
+    "seen": 1788185695.7349317,
+    "ast_hash": "52868da75c8b2c191d3acee6ac2811a0",
+    "semantic_hash": "52868da75c8b2c191d3acee6ac2811a0"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/VisionFeed.tsx": {
+    "mtime": 1788103606.001187,
+    "seen": 1788185695.7349317,
+    "ast_hash": "68f93fcc84404b6159131369456d85dd",
+    "semantic_hash": "68f93fcc84404b6159131369456d85dd"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/VitalsCard.tsx": {
+    "mtime": 1788103605.9311633,
+    "seen": 1788185695.7349317,
+    "ast_hash": "1193fb6276d38b94cfd29066bfcaa629",
+    "semantic_hash": "1193fb6276d38b94cfd29066bfcaa629"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/components/primitives.tsx": {
+    "mtime": 1788103605.9434533,
+    "seen": 1788185695.7349317,
+    "ast_hash": "178d8136cd753352a6d973bedc914877",
+    "semantic_hash": "178d8136cd753352a6d973bedc914877"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/hooks/useTelemetry.ts": {
+    "mtime": 1788103606.0374455,
+    "seen": 1788185695.7349317,
+    "ast_hash": "566afc46b61dabde79086a5e18dab2c0",
+    "semantic_hash": "566afc46b61dabde79086a5e18dab2c0"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/lib/api.ts": {
+    "mtime": 1788103606.0801396,
+    "seen": 1788185695.7349317,
+    "ast_hash": "ffedbcfaf962e3d1bddba6795888a66c",
+    "semantic_hash": "ffedbcfaf962e3d1bddba6795888a66c"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/lib/caregiverActions.ts": {
+    "mtime": 1788103606.0872848,
+    "seen": 1788185695.7349317,
+    "ast_hash": "57946292ceb4113b7c3510ab04f43016",
+    "semantic_hash": "57946292ceb4113b7c3510ab04f43016"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/lib/cx.ts": {
+    "mtime": 1788103606.1296666,
+    "seen": 1788185695.7349317,
+    "ast_hash": "5637ecaa224dadad370b0e322d6003a7",
+    "semantic_hash": "5637ecaa224dadad370b0e322d6003a7"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/lib/format.ts": {
+    "mtime": 1788103606.0943296,
+    "seen": 1788185695.7349317,
+    "ast_hash": "c454a974078cf7f3c63840ea3c86f844",
+    "semantic_hash": "c454a974078cf7f3c63840ea3c86f844"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/lib/status.ts": {
+    "mtime": 1788103606.109519,
+    "seen": 1788185695.7349317,
+    "ast_hash": "e0472efb64c905a52c4c22528686b585",
+    "semantic_hash": "e0472efb64c905a52c4c22528686b585"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/lib/telemetry.test.ts": {
+    "mtime": 1788103606.1011264,
+    "seen": 1788185695.7349317,
+    "ast_hash": "6548ecefe7be4d90bdf634d79a1f9832",
+    "semantic_hash": "6548ecefe7be4d90bdf634d79a1f9832"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/lib/telemetry.ts": {
+    "mtime": 1788103606.1154118,
+    "seen": 1788185695.7349317,
+    "ast_hash": "70db916bcc1b4e7212a0c1e41bf0daf9",
+    "semantic_hash": "70db916bcc1b4e7212a0c1e41bf0daf9"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/lib/types.ts": {
+    "mtime": 1788103606.121647,
+    "seen": 1788185695.7349317,
+    "ast_hash": "8a3827de68c1fcca6d92a209d87e2e64",
+    "semantic_hash": "8a3827de68c1fcca6d92a209d87e2e64"
+  },
+  "Brand_New_Day-main/ui_dashboard/src/main.tsx": {
+    "mtime": 1788103605.9052744,
+    "seen": 1788185695.7349317,
+    "ast_hash": "787e5a07efeb2bf6209d5937195f2f68",
+    "semantic_hash": "787e5a07efeb2bf6209d5937195f2f68"
+  },
+  "Brand_New_Day-main/ui_dashboard/tsconfig.app.json": {
+    "mtime": 1788103605.7920513,
+    "seen": 1788185695.7349317,
+    "ast_hash": "5f2dafd737dea8a4ddcbb10f5113ac5a",
+    "semantic_hash": "5f2dafd737dea8a4ddcbb10f5113ac5a"
+  },
+  "Brand_New_Day-main/ui_dashboard/tsconfig.json": {
+    "mtime": 1788103605.873639,
+    "seen": 1788185695.7349317,
+    "ast_hash": "a3d39fa780ebff65444de257f291ce6c",
+    "semantic_hash": "a3d39fa780ebff65444de257f291ce6c"
+  },
+  "Brand_New_Day-main/ui_dashboard/tsconfig.node.json": {
+    "mtime": 1788103605.8270404,
+    "seen": 1788185695.7349317,
+    "ast_hash": "f9cb81ddcea69ffdab672fc8c48dca66",
+    "semantic_hash": "f9cb81ddcea69ffdab672fc8c48dca66"
+  },
+  "Brand_New_Day-main/ui_dashboard/vite.config.ts": {
+    "mtime": 1788103605.8156269,
+    "seen": 1788185695.7349317,
+    "ast_hash": "dfbbfcf7a625a40f0e3c27110bafc719",
+    "semantic_hash": "dfbbfcf7a625a40f0e3c27110bafc719"
+  },
+  "blind app/android/app/build.gradle.kts": {
+    "mtime": 1788103606.6872258,
+    "seen": 1788185695.7349317,
+    "ast_hash": "79d78a731fd6952c8466ebbd8356fd02",
+    "semantic_hash": "79d78a731fd6952c8466ebbd8356fd02"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/MainActivity.kt": {
+    "mtime": 1788103606.8100786,
+    "seen": 1788185695.7349317,
+    "ast_hash": "795ed88dc0a5e8820c1fddcc284c1cc1",
+    "semantic_hash": "795ed88dc0a5e8820c1fddcc284c1cc1"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/audio/AudioPlaybackServer.kt": {
+    "mtime": 1788103606.8432205,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9bc33fbab0dd633e750cdf15f219af55",
+    "semantic_hash": "9bc33fbab0dd633e750cdf15f219af55"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/audio/GuidanceAudioPlayer.kt": {
+    "mtime": 1788103606.8492203,
+    "seen": 1788185695.7349317,
+    "ast_hash": "c3cdb8a850e70c4ea7a5fac9da22fd54",
+    "semantic_hash": "c3cdb8a850e70c4ea7a5fac9da22fd54"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/capture/AudioCapture.kt": {
+    "mtime": 1788103606.8902059,
+    "seen": 1788185695.7349317,
+    "ast_hash": "fae8fe9456c5a420848febf30162e46e",
+    "semantic_hash": "fae8fe9456c5a420848febf30162e46e"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/capture/CameraCapture.kt": {
+    "mtime": 1788103606.8720448,
+    "seen": 1788185695.7349317,
+    "ast_hash": "a3217f1e3091ef8919b050be6c077c33",
+    "semantic_hash": "a3217f1e3091ef8919b050be6c077c33"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/capture/CaptureConfig.kt": {
+    "mtime": 1788103606.8962064,
+    "seen": 1788185695.7349317,
+    "ast_hash": "50781ad72129ad4e059b93afb2587165",
+    "semantic_hash": "50781ad72129ad4e059b93afb2587165"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/capture/CaptureController.kt": {
+    "mtime": 1788103606.9139693,
+    "seen": 1788185695.7349317,
+    "ast_hash": "8022e9daf89b1b9aa905a9bb53a0bab0",
+    "semantic_hash": "8022e9daf89b1b9aa905a9bb53a0bab0"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/capture/CaptureService.kt": {
+    "mtime": 1788103606.9020243,
+    "seen": 1788185695.7349317,
+    "ast_hash": "b76d26a19173bba39cb8bfd25b2b7a1a",
+    "semantic_hash": "b76d26a19173bba39cb8bfd25b2b7a1a"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/capture/ClockDomain.kt": {
+    "mtime": 1788103606.919976,
+    "seen": 1788185695.7349317,
+    "ast_hash": "22c0e7a46f54e8908b1e5f394b6718bb",
+    "semantic_hash": "22c0e7a46f54e8908b1e5f394b6718bb"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/capture/DeviceStateCapture.kt": {
+    "mtime": 1788103606.9081426,
+    "seen": 1788185695.7349317,
+    "ast_hash": "0ab59bd309995c3a28c48cade43c103c",
+    "semantic_hash": "0ab59bd309995c3a28c48cade43c103c"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/capture/LocationCapture.kt": {
+    "mtime": 1788103606.8655505,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9ed777b646b865d8bddc208a456c188a",
+    "semantic_hash": "9ed777b646b865d8bddc208a456c188a"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/capture/SensorCapture.kt": {
+    "mtime": 1788103606.878045,
+    "seen": 1788185695.7349317,
+    "ast_hash": "3d4a66b24fa4b88f73c3d1b8d4d72b2e",
+    "semantic_hash": "3d4a66b24fa4b88f73c3d1b8d4d72b2e"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/capture/SessionHeaderBuilder.kt": {
+    "mtime": 1788103606.8834722,
+    "seen": 1788185695.7349317,
+    "ast_hash": "104f5de9e6696e56d62b013d073c2662",
+    "semantic_hash": "104f5de9e6696e56d62b013d073c2662"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/io/LocalPacketLog.kt": {
+    "mtime": 1788103606.9506595,
+    "seen": 1788185695.7349317,
+    "ast_hash": "83964edfd106cfaccadc1a2b1ff99ed6",
+    "semantic_hash": "83964edfd106cfaccadc1a2b1ff99ed6"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/io/PacketMuxer.kt": {
+    "mtime": 1788103606.9566586,
+    "seen": 1788185695.7349317,
+    "ast_hash": "3b5f1f3cc7fdd65ce9c61be7672d8bde",
+    "semantic_hash": "3b5f1f3cc7fdd65ce9c61be7672d8bde"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/io/PacketQueue.kt": {
+    "mtime": 1788103606.9456587,
+    "seen": 1788185695.7349317,
+    "ast_hash": "56406e94e20c201473a35daa6dc9e018",
+    "semantic_hash": "56406e94e20c201473a35daa6dc9e018"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/net/TcpPacketServer.kt": {
+    "mtime": 1788103606.823636,
+    "seen": 1788185695.7349317,
+    "ast_hash": "f02c10e868512700f71b7adf086ed869",
+    "semantic_hash": "f02c10e868512700f71b7adf086ed869"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/net/WirelessConfig.kt": {
+    "mtime": 1788103606.8296397,
+    "seen": 1788185695.7349317,
+    "ast_hash": "31656ef7d30aff4a8cccebf50b756cae",
+    "semantic_hash": "31656ef7d30aff4a8cccebf50b756cae"
+  },
+  "blind app/android/app/src/main/kotlin/com/blindnav/blind_sensor_bridge/wire/Protocol.kt": {
+    "mtime": 1788103606.9331255,
+    "seen": 1788185695.7349317,
+    "ast_hash": "28b252941dd39805623c278356e58e46",
+    "semantic_hash": "28b252941dd39805623c278356e58e46"
+  },
+  "blind app/android/app/src/test/kotlin/com/blindnav/blind_sensor_bridge/wire/ProtocolTest.kt": {
+    "mtime": 1788103606.764352,
+    "seen": 1788185695.7349317,
+    "ast_hash": "a44d8afaa287b373c96d0540bfd0c0da",
+    "semantic_hash": "a44d8afaa287b373c96d0540bfd0c0da"
+  },
+  "blind app/android/build.gradle.kts": {
+    "mtime": 1788103606.6516025,
+    "seen": 1788185695.7349317,
+    "ast_hash": "f11f360aed44d4f6871b398346af14f0",
+    "semantic_hash": "f11f360aed44d4f6871b398346af14f0"
+  },
+  "blind app/android/settings.gradle.kts": {
+    "mtime": 1788103606.6596503,
+    "seen": 1788185695.7349317,
+    "ast_hash": "4440672748462857e9bdbbf5fd06fe1a",
+    "semantic_hash": "4440672748462857e9bdbbf5fd06fe1a"
+  },
+  "blind app/lib/config.dart": {
+    "mtime": 1788103607.1439354,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9a250528cd2705d3ca7fc446519fd3c7",
+    "semantic_hash": "9a250528cd2705d3ca7fc446519fd3c7"
+  },
+  "blind app/lib/config_panel.dart": {
+    "mtime": 1788103607.149934,
+    "seen": 1788185695.7349317,
+    "ast_hash": "3a9dbfa799dc7c4aaf5136dce9755460",
+    "semantic_hash": "3a9dbfa799dc7c4aaf5136dce9755460"
+  },
+  "blind app/lib/main.dart": {
+    "mtime": 1788103607.1379368,
+    "seen": 1788185695.7349317,
+    "ast_hash": "e2d7d1cc3856e20d36da383c274525e9",
+    "semantic_hash": "e2d7d1cc3856e20d36da383c274525e9"
+  },
+  "blind app/receiver.py": {
+    "mtime": 1788103606.4617693,
+    "seen": 1788185695.7349317,
+    "ast_hash": "6b719c34c19d9cd16be3557f60200369",
+    "semantic_hash": "6b719c34c19d9cd16be3557f60200369"
+  },
+  "blind app/test/config_panel_test.dart": {
+    "mtime": 1788103606.5953002,
+    "seen": 1788185695.7349317,
+    "ast_hash": "365797e9a9d5454872bc7edce38bdf62",
+    "semantic_hash": "365797e9a9d5454872bc7edce38bdf62"
+  },
+  "blind app/test/widget_test.dart": {
+    "mtime": 1788103606.6052783,
+    "seen": 1788185695.7349317,
+    "ast_hash": "7e9cb37700812a951a3ca96bdadc4e7e",
+    "semantic_hash": "7e9cb37700812a951a3ca96bdadc4e7e"
+  },
+  "blind app/tests/test_latency.py": {
+    "mtime": 1788103606.6196465,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9d38aca4e3cffbfe0da7dd3aa28a0c95",
+    "semantic_hash": "9d38aca4e3cffbfe0da7dd3aa28a0c95"
+  },
+  "blind app/tests/test_receiver.py": {
+    "mtime": 1788103606.641292,
+    "seen": 1788185695.7349317,
+    "ast_hash": "ad8842c4e6b3f1a077175993cfa637ec",
+    "semantic_hash": "ad8842c4e6b3f1a077175993cfa637ec"
+  },
+  "blind app/tests/test_wireless_auth.py": {
+    "mtime": 1788103606.630144,
+    "seen": 1788185695.7349317,
+    "ast_hash": "bd38c3575c9b383fed114365d667bbc3",
+    "semantic_hash": "bd38c3575c9b383fed114365d667bbc3"
+  },
+  "blind app/tools/latency.py": {
+    "mtime": 1788103607.127955,
+    "seen": 1788185695.7349317,
+    "ast_hash": "8a39ee5a267a57bd25d5c89c226c2823",
+    "semantic_hash": "8a39ee5a267a57bd25d5c89c226c2823"
+  },
+  "blind app/verification/kotlin_compile_check/CaptureControllerIntegrationCheck.kt": {
+    "mtime": 1788103606.521201,
+    "seen": 1788185695.7349317,
+    "ast_hash": "4ed70794811dd78834f63d14522597a6",
+    "semantic_hash": "4ed70794811dd78834f63d14522597a6"
+  },
+  "blind app/verification/kotlin_compile_check/stubs/android/content/Context.kt": {
+    "mtime": 1788103606.5731575,
+    "seen": 1788185695.7349317,
+    "ast_hash": "8d210c467f918e598daef10e1ec7b55f",
+    "semantic_hash": "8d210c467f918e598daef10e1ec7b55f"
+  },
+  "blind app/verification/kotlin_compile_check/stubs/android/media/AudioAttributes.kt": {
+    "mtime": 1788103606.5557933,
+    "seen": 1788185695.7349317,
+    "ast_hash": "d6da333ded51a65ac0b8be89677e0057",
+    "semantic_hash": "d6da333ded51a65ac0b8be89677e0057"
+  },
+  "blind app/verification/kotlin_compile_check/stubs/android/media/MediaPlayer.kt": {
+    "mtime": 1788103606.5607936,
+    "seen": 1788185695.7349317,
+    "ast_hash": "fb15e8a65d6df4061c90e2b5dcae6acc",
+    "semantic_hash": "fb15e8a65d6df4061c90e2b5dcae6acc"
+  },
+  "blind app/verification/kotlin_compile_check/stubs/android/os/SystemClock.kt": {
+    "mtime": 1788103606.584159,
+    "seen": 1788185695.7349317,
+    "ast_hash": "946850722fa7b46f660433abb72c1a0d",
+    "semantic_hash": "946850722fa7b46f660433abb72c1a0d"
+  },
+  "blind app/verification/kotlin_compile_check/stubs/android/util/Log.kt": {
+    "mtime": 1788103606.5437994,
+    "seen": 1788185695.7349317,
+    "ast_hash": "2b557aeae449bc8179ee58911216f081",
+    "semantic_hash": "2b557aeae449bc8179ee58911216f081"
+  },
+  "Brand_New_Day-main/.github/workflows/ci.yml": {
+    "mtime": 1788103605.4001236,
+    "seen": 1788185695.7349317,
+    "ast_hash": "afe5c4ce1b306c47972e098042239261",
+    "semantic_hash": "afe5c4ce1b306c47972e098042239261"
+  },
+  "Brand_New_Day-main/BlindAssistant/CMakeLists.txt": {
+    "mtime": 1788103604.7852168,
+    "seen": 1788185695.7349317,
+    "ast_hash": "cd7f41b9bc25277f2e633e1b4610048e",
+    "semantic_hash": "cd7f41b9bc25277f2e633e1b4610048e"
+  },
+  "Brand_New_Day-main/CLAUDE.md": {
+    "mtime": 1788182489.2288496,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9f7064dec2afba4ad654195c87eba715",
+    "semantic_hash": "9f7064dec2afba4ad654195c87eba715"
+  },
+  "Brand_New_Day-main/DEEP_SCAN_FINDINGS.md": {
+    "mtime": 1788103604.2119606,
+    "seen": 1788185695.7349317,
+    "ast_hash": "7662ebed411875aa846d3a5ee13c4c7b",
+    "semantic_hash": "7662ebed411875aa846d3a5ee13c4c7b"
+  },
+  "Brand_New_Day-main/README.md": {
+    "mtime": 1788103604.2651343,
+    "seen": 1788185695.7349317,
+    "ast_hash": "d13f2ab23323d9f333bd5c740e05aa95",
+    "semantic_hash": "d13f2ab23323d9f333bd5c740e05aa95"
+  },
+  "Brand_New_Day-main/REMAINING_WORK.md": {
+    "mtime": 1788103604.6766973,
+    "seen": 1788185695.7349317,
+    "ast_hash": "ca5d74abf7fdbc1a61892dbb0fc44c4e",
+    "semantic_hash": "ca5d74abf7fdbc1a61892dbb0fc44c4e"
+  },
+  "Brand_New_Day-main/SETUP_GUIDE_1.md": {
+    "mtime": 1788114296.9364042,
+    "seen": 1788185695.7349317,
+    "ast_hash": "166308ed2682023beb2bf14b8ea775a3",
+    "semantic_hash": "166308ed2682023beb2bf14b8ea775a3"
+  },
+  "Brand_New_Day-main/docker-compose.yml": {
+    "mtime": 1788103604.2771332,
+    "seen": 1788185695.7349317,
+    "ast_hash": "8a82e06ca1ff733292a5769856676e72",
+    "semantic_hash": "8a82e06ca1ff733292a5769856676e72"
+  },
+  "Brand_New_Day-main/docs/01_HACKATHON_STRATEGY.md": {
+    "mtime": 1788103606.3618822,
+    "seen": 1788185695.7349317,
+    "ast_hash": "34448b9666ebb3bab94bd53a23cf8839",
+    "semantic_hash": "34448b9666ebb3bab94bd53a23cf8839"
+  },
+  "Brand_New_Day-main/docs/02_PRD.md": {
+    "mtime": 1788103606.3045392,
+    "seen": 1788185695.7349317,
+    "ast_hash": "1e8d7e174e131fa44f28195df7832275",
+    "semantic_hash": "1e8d7e174e131fa44f28195df7832275"
+  },
+  "Brand_New_Day-main/docs/03_TRD.md": {
+    "mtime": 1788103606.3778937,
+    "seen": 1788185695.7349317,
+    "ast_hash": "19fc35ea4ff11bcc4a54665e86398bc5",
+    "semantic_hash": "19fc35ea4ff11bcc4a54665e86398bc5"
+  },
+  "Brand_New_Day-main/docs/04_APP_FLOW.md": {
+    "mtime": 1788103606.3536215,
+    "seen": 1788185695.7349317,
+    "ast_hash": "7b9353fd1c23ca97a278b11fb476d556",
+    "semantic_hash": "7b9353fd1c23ca97a278b11fb476d556"
+  },
+  "Brand_New_Day-main/docs/05_UI_UX_BRIEF.md": {
+    "mtime": 1788103606.2967336,
+    "seen": 1788185695.7349317,
+    "ast_hash": "b9512cd23daa9fc6788646cc85a7df74",
+    "semantic_hash": "b9512cd23daa9fc6788646cc85a7df74"
+  },
+  "Brand_New_Day-main/docs/06_BACKEND_SCHEMA.md": {
+    "mtime": 1788103606.387386,
+    "seen": 1788185695.7349317,
+    "ast_hash": "e5a03f48a98db588aec54ce554b29038",
+    "semantic_hash": "e5a03f48a98db588aec54ce554b29038"
+  },
+  "Brand_New_Day-main/docs/07_IMPLEMENTATION_PLAN.md": {
+    "mtime": 1788103606.3961554,
+    "seen": 1788185695.7349317,
+    "ast_hash": "74257f0d2f711e65b91a8b68baf4af58",
+    "semantic_hash": "74257f0d2f711e65b91a8b68baf4af58"
+  },
+  "Brand_New_Day-main/docs/DEEP_SCAN_FINDINGS.md": {
+    "mtime": 1788103606.2884097,
+    "seen": 1788185695.7349317,
+    "ast_hash": "7662ebed411875aa846d3a5ee13c4c7b",
+    "semantic_hash": "7662ebed411875aa846d3a5ee13c4c7b"
+  },
+  "Brand_New_Day-main/docs/FEATURE_AUDIT_2026-08-23.md": {
+    "mtime": 1788103606.322448,
+    "seen": 1788185695.7349317,
+    "ast_hash": "9ddfe57ce5d31cba67c5e69ede588ec6",
+    "semantic_hash": "9ddfe57ce5d31cba67c5e69ede588ec6"
+  },
+  "Brand_New_Day-main/docs/FEATURE_MAP.md": {
+    "mtime": 1788103606.4056787,
+    "seen": 1788185695.7349317,
+    "ast_hash": "d62c6d5dbf1ca2b8e76b15e4b951d93f",
+    "semantic_hash": "d62c6d5dbf1ca2b8e76b15e4b951d93f"
+  },
+  "Brand_New_Day-main/docs/FEATURE_VERIFICATION_REPORT.md": {
+    "mtime": 1788109021.2408652,
+    "seen": 1788185695.7349317,
+    "ast_hash": "f36606e92ce0d15a18f1bab7adf58ccb",
+    "semantic_hash": "f36606e92ce0d15a18f1bab7adf58ccb"
+  },
+  "Brand_New_Day-main/docs/LATENCY_BUDGET.md": {
+    "mtime": 1788108711.1339724,
+    "seen": 1788185695.7349317,
+    "ast_hash": "8085325d54cefda89836fa0da5b65367",
+    "semantic_hash": "8085325d54cefda89836fa0da5b65367"
+  },
+  "Brand_New_Day-main/docs/README.md": {
+    "mtime": 1788103606.3296058,
+    "seen": 1788185695.7349317,
+    "ast_hash": "6b836bb89c1ebf9f5b2594e2f6534614",
+    "semantic_hash": "6b836bb89c1ebf9f5b2594e2f6534614"
+  },
+  "Brand_New_Day-main/docs/implementation_plan.md": {
+    "mtime": 1788112193.6426353,
+    "seen": 1788185695.7349317,
+    "ast_hash": "e73ac1be786716e3c88442d5c2b77815",
+    "semantic_hash": "e73ac1be786716e3c88442d5c2b77815"
+  },
+  "Brand_New_Day-main/docs/master_feature_blueprint.md": {
+    "mtime": 1788103606.3376036,
+    "seen": 1788185695.7349317,
+    "ast_hash": "109bd270fee0ea11d36632883b5212fb",
+    "semantic_hash": "109bd270fee0ea11d36632883b5212fb"
+  },
+  "Brand_New_Day-main/docs/progress.md": {
+    "mtime": 1788112193.623628,
+    "seen": 1788185695.7349317,
+    "ast_hash": "7b05cf35178d50eefd9e5dd9b5bf0dbe",
+    "semantic_hash": "7b05cf35178d50eefd9e5dd9b5bf0dbe"
+  },
+  "Brand_New_Day-main/face_recognition_service/README.md": {
+    "mtime": 1788103604.7182114,
+    "seen": 1788185695.7349317,
+    "ast_hash": "fa22cc2a511555d18523a17e70a2ddfa",
+    "semantic_hash": "fa22cc2a511555d18523a17e70a2ddfa"
+  },
+  "Brand_New_Day-main/master_feature_blueprint.md": {
+    "mtime": 1788103604.2721343,
+    "seen": 1788185695.7349317,
+    "ast_hash": "92c1a4b4a473c410b09ccdc5439c0e51",
+    "semantic_hash": "92c1a4b4a473c410b09ccdc5439c0e51"
+  },
+  "Brand_New_Day-main/mobile_app/README.md": {
+    "mtime": 1788103605.4122155,
+    "seen": 1788185695.7349317,
+    "ast_hash": "d6f74ef02042e0083c7d282349f275d9",
+    "semantic_hash": "d6f74ef02042e0083c7d282349f275d9"
+  },
+  "Brand_New_Day-main/opencv/LICENSE.txt": {
+    "mtime": 1788103605.374686,
+    "seen": 1788185695.7349317,
+    "ast_hash": "3b83ef96387f14655fc854ddc3c6bd57",
+    "semantic_hash": "3b83ef96387f14655fc854ddc3c6bd57"
+  },
+  "Brand_New_Day-main/opencv/LICENSE_FFMPEG.txt": {
+    "mtime": 1788103605.3676846,
+    "seen": 1788185695.7349317,
+    "ast_hash": "7dbe2cf1eaaab1793b6537e810d0dccd",
+    "semantic_hash": "7dbe2cf1eaaab1793b6537e810d0dccd"
+  },
+  "Brand_New_Day-main/opencv/README.md.txt": {
+    "mtime": 1788103605.3596778,
+    "seen": 1788185695.7349317,
+    "ast_hash": "597a3ce7d72cc8e622c366b0ae8664bf",
+    "semantic_hash": "597a3ce7d72cc8e622c366b0ae8664bf"
+  },
+  "Brand_New_Day-main/progress-updated.md": {
+    "mtime": 1788112193.623628,
+    "seen": 1788185695.7349317,
+    "ast_hash": "7b05cf35178d50eefd9e5dd9b5bf0dbe",
+    "semantic_hash": "7b05cf35178d50eefd9e5dd9b5bf0dbe"
+  },
+  "Brand_New_Day-main/python_engine/requirements-optional.txt": {
+    "mtime": 1788103605.080339,
+    "seen": 1788185695.7349317,
+    "ast_hash": "0059a149079e9cf07b34932b5b81a9a9",
+    "semantic_hash": "0059a149079e9cf07b34932b5b81a9a9"
+  },
+  "Brand_New_Day-main/python_engine/requirements.txt": {
+    "mtime": 1788103604.9148066,
+    "seen": 1788185695.7349317,
+    "ast_hash": "b500f8cf4cd9b205b1604aad267fa067",
+    "semantic_hash": "b500f8cf4cd9b205b1604aad267fa067"
+  },
+  "Brand_New_Day-main/ui_dashboard/DESIGN.md": {
+    "mtime": 1788103605.8593185,
+    "seen": 1788185695.7349317,
+    "ast_hash": "e89afc8117205bfe3b2c6dbdfe0ada56",
+    "semantic_hash": "e89afc8117205bfe3b2c6dbdfe0ada56"
+  },
+  "Brand_New_Day-main/ui_dashboard/README.md": {
+    "mtime": 1788103605.7988088,
+    "seen": 1788185695.7349317,
+    "ast_hash": "10495bfcc6c568eca4dab6dd5df795d3",
+    "semantic_hash": "10495bfcc6c568eca4dab6dd5df795d3"
+  },
+  "Brand_New_Day-main/ui_dashboard/index.html": {
+    "mtime": 1788103605.8062012,
+    "seen": 1788185695.7349317,
+    "ast_hash": "a2174e3e5a8425a3cc9741141ffcdda4",
+    "semantic_hash": "a2174e3e5a8425a3cc9741141ffcdda4"
+  },
+  "blind app/BLIND_sensor_bridge_prompt.md": {
+    "mtime": 1788103606.4180481,
+    "seen": 1788185695.7349317,
+    "ast_hash": "c543eaf97be2fcd90a440dde1b034c43",
+    "semantic_hash": "c543eaf97be2fcd90a440dde1b034c43"
+  },
+  "blind app/INTEGRATION.md": {
+    "mtime": 1788103606.5005078,
+    "seen": 1788185695.7349317,
+    "ast_hash": "6a7917a4b85159bf13abdeb963d5a5df",
+    "semantic_hash": "6a7917a4b85159bf13abdeb963d5a5df"
+  },
+  "blind app/LATENCY.md": {
+    "mtime": 1788103606.4697683,
+    "seen": 1788185695.7349317,
+    "ast_hash": "6c7cdde5db56631bdd1bfff8b12b9d4d",
+    "semantic_hash": "6c7cdde5db56631bdd1bfff8b12b9d4d"
+  },
+  "blind app/PROTOCOL.md": {
+    "mtime": 1788103606.4255345,
+    "seen": 1788185695.7349317,
+    "ast_hash": "a56e9a0519d551ba788b1f8def2a6111",
+    "semantic_hash": "a56e9a0519d551ba788b1f8def2a6111"
+  },
+  "blind app/README.md": {
+    "mtime": 1788103606.4436817,
+    "seen": 1788185695.7349317,
+    "ast_hash": "5c8a71d040a05c1e4a74d73bf697fd8c",
+    "semantic_hash": "5c8a71d040a05c1e4a74d73bf697fd8c"
+  },
+  "blind app/analysis_options.yaml": {
+    "mtime": 1788103606.4326823,
+    "seen": 1788185695.7349317,
+    "ast_hash": "66d03d7647c8e438164feaf5b922d44a",
+    "semantic_hash": "66d03d7647c8e438164feaf5b922d44a"
+  },
+  "blind app/pubspec.yaml": {
+    "mtime": 1788103606.4922695,
+    "seen": 1788185695.7349317,
+    "ast_hash": "20729c17a070c30df58ef1915afab5d4",
+    "semantic_hash": "20729c17a070c30df58ef1915afab5d4"
+  },
+  "blind app/verification/kotlin_compile_check/README.md": {
+    "mtime": 1788103606.5151997,
+    "seen": 1788185695.7349317,
+    "ast_hash": "007d6adf2e0bdb0fe8871b07a4f538f4",
+    "semantic_hash": "007d6adf2e0bdb0fe8871b07a4f538f4"
+  }
+}

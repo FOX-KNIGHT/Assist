@@ -1,0 +1,194 @@
+{
+  "protocol": {
+    "version": 1,
+    "endian": "little",
+    "packet_header_bytes": 13,
+    "timestamp_domain": "elapsedRealtimeNanos"
+  },
+  "session": {
+    "id": "148d9851-6747-4424-9329-b04b43d855e9",
+    "wall_clock_utc_ms": 1787157428783,
+    "wall_clock_utc_iso": "2026-08-19T16:37:08.783Z",
+    "elapsed_realtime_ns": 778832091052358,
+    "timezone": "Asia/Kolkata",
+    "note": "Pair wall_clock_utc_ms with elapsed_realtime_ns to map the monotonic device clock onto absolute time."
+  },
+  "device": {
+    "manufacturer": "samsung",
+    "model": "SM-S711B",
+    "device": "r11s",
+    "hardware": "s5e9925",
+    "android_release": "16",
+    "sdk_int": 36,
+    "app_version": "1.0.0",
+    "app_build": 1,
+    "package": "com.blindnav.blind_sensor_bridge"
+  },
+  "clock": {
+    "sensor_timestamp_domain": "elapsedRealtimeNanos",
+    "camera_timestamp_source": "REALTIME",
+    "camera_matches_sensors": true,
+    "realtime_minus_uptime_ns": 280609770576660
+  },
+  "camera": {
+    "id": "0",
+    "lens_facing": "BACK",
+    "sensor_orientation": 90,
+    "hardware_level": "FULL",
+    "active_array_size": {
+      "left": 0,
+      "top": 0,
+      "width": 4080,
+      "height": 3060
+    },
+    "pre_correction_active_array_size": {
+      "left": 0,
+      "top": 0,
+      "width": 4080,
+      "height": 3060
+    },
+    "pixel_array_size": {
+      "width": 4080,
+      "height": 3060
+    },
+    "physical_size_mm": {
+      "width": 8.15999984741211,
+      "height": 6.119999885559082
+    },
+    "available_focal_lengths_mm": [
+      5.539999961853027
+    ],
+    "configured_output": {
+      "width": 640,
+      "height": 480,
+      "target_fps": 30,
+      "format": "JPEG"
+    },
+    "available_camera_ids": [
+      "0",
+      "1",
+      "2",
+      "3"
+    ]
+  },
+  "intrinsics": {
+    "reference_frame": "pre_correction_active_array",
+    "units": "pixels",
+    "derived": false,
+    "source": "LENS_INTRINSIC_CALIBRATION",
+    "fx": 2873.578369140625,
+    "fy": 2870.866943359375,
+    "cx": 2034.8641357421875,
+    "cy": 1534.5498046875,
+    "skew": 0
+  },
+  "intrinsics_output": {
+    "width": 640,
+    "height": 480,
+    "valid": true,
+    "fx": 450.7574157714844,
+    "fy": 450.33209228515625,
+    "cx": 319.19439697265625,
+    "cy": 240.7136993408203,
+    "skew": 0,
+    "scale": 0.1568627506494522,
+    "aspect_match": true,
+    "derived": false,
+    "crop_from_reference": {
+      "x": 0,
+      "y": 0,
+      "width": 4080,
+      "height": 3060
+    },
+    "note": "Centre-crop-then-scale model. Recompute from `intrinsics` if the configured output resolution changes mid-session."
+  },
+  "distortion": {
+    "available": true,
+    "model": "brown_conrady",
+    "source": "LENS_DISTORTION",
+    "k1": 0.08707977831363678,
+    "k2": -0.19144532084465027,
+    "k3": 0.1264503002166748,
+    "p1": 0,
+    "p2": 0
+  },
+  "sensors": [
+    {
+      "stream": "gyroscope",
+      "present": true,
+      "name": "LSM6DSVTR Gyroscope",
+      "vendor": "STM",
+      "version": 1,
+      "android_type": 4,
+      "resolution": 0.0006108652451075613,
+      "max_range": 17.453031539916992,
+      "power_ma": 0.6499999761581421,
+      "min_delay_us": 2000,
+      "max_delay_us": 160000,
+      "max_rate_hz": 500,
+      "requested_rate_hz": 200,
+      "fifo_reserved_event_count": 0,
+      "fifo_max_event_count": 0,
+      "reporting_mode": "CONTINUOUS",
+      "note": "Registered with SENSOR_DELAY_FASTEST and decimated in software to requested_rate_hz; the HAL chooses its own rate regardless of what is asked."
+    },
+    {
+      "stream": "accelerometer",
+      "present": true,
+      "name": "LSM6DSVTR Accelerometer",
+      "vendor": "STM",
+      "version": 15933,
+      "android_type": 1,
+      "resolution": 0.002394201699644327,
+      "max_range": 78.45320129394531,
+      "power_ma": 0.15000000596046448,
+      "min_delay_us": 2000,
+      "max_delay_us": 160000,
+      "max_rate_hz": 500,
+      "requested_rate_hz": 200,
+      "fifo_reserved_event_count": 3000,
+      "fifo_max_event_count": 3000,
+      "reporting_mode": "CONTINUOUS",
+      "note": "Registered with SENSOR_DELAY_FASTEST and decimated in software to requested_rate_hz; the HAL chooses its own rate regardless of what is asked."
+    },
+    {
+      "stream": "rotation_vector",
+      "present": true,
+      "name": "Samsung Rotation Vector Sensor",
+      "vendor": "Samsung Electronics",
+      "version": 3,
+      "android_type": 11,
+      "resolution": 5.960464477539063e-08,
+      "max_range": 1,
+      "power_ma": 1.899999976158142,
+      "min_delay_us": 10000,
+      "max_delay_us": 0,
+      "max_rate_hz": 100,
+      "requested_rate_hz": 100,
+      "fifo_reserved_event_count": 0,
+      "fifo_max_event_count": 0,
+      "reporting_mode": "CONTINUOUS",
+      "note": "Registered with SENSOR_DELAY_FASTEST and decimated in software to requested_rate_hz; the HAL chooses its own rate regardless of what is asked."
+    },
+    {
+      "stream": "barometer",
+      "present": true,
+      "name": "BMP580 Barometer",
+      "vendor": "Bosch Sensortec",
+      "version": 1,
+      "android_type": 6,
+      "resolution": 0.00015624999650754035,
+      "max_range": 1100,
+      "power_ma": 0.012000000104308128,
+      "min_delay_us": 80000,
+      "max_delay_us": 1280000,
+      "max_rate_hz": 12.5,
+      "requested_rate_hz": 5,
+      "fifo_reserved_event_count": 300,
+      "fifo_max_event_count": 300,
+      "reporting_mode": "CONTINUOUS",
+      "note": "Registered with SENSOR_DELAY_FASTEST and decimated in software to requested_rate_hz; the HAL chooses its own rate regardless of what is asked."
+    }
+  ],
+  "warnings": []
+}
