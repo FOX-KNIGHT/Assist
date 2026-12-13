@@ -1,0 +1,66 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+.env
+.venv/
+venv/
+env/
+
+# Rust
+target/
+Cargo.lock
+
+# Julia
+Manifest.toml
+
+# Node.js
+ui_dashboard/node_modules/
+ui_dashboard/dist/
+.npm
+
+# C++ Build artifacts
+build/
+bin/
+*.obj
+*.exe
+*.dll
+
+# Models & Data
+models/*.onnx
+models/*.pt
+models/*.xml
+chroma_db/
+*.wav
+
+# IDEs and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.vs/
+x64/
+*.pdb
+opencv/sources/
+python_engine/build/
+
+# Recorded phone-bridge sessions. The wire format is a raw byte stream, so these are large
+# (~1.1 MB/s at 640x480 JPEG 30fps) and are capture artefacts, not source. Keep them locally and
+# replay with: python bridges/phone_bridge_process.py --replay walk.bin --realtime
+*.bin
+
+# OpenCV 4.12 Windows prebuilt SDK (686 MB), downloaded to satisfy the paths BlindAssistant.vcxproj
+# and python_engine/setup.py expect. It is a vendor binary drop, not source. Re-obtain with:
+#   https://github.com/opencv/opencv/releases/download/4.12.0/opencv-4.12.0-windows.exe
+# and self-extract so that opencv/build/x64/vc16/lib/opencv_world4120.lib exists.
+opencv/build/
+
+# A 47 MB Python installer that was committed to the repo. Not source; fetch Python from
+# python.org or the Store instead. Removed from tracking, left on disk.
+*.msix
+
+# Downloaded model weights (YOLO .pt/.onnx, Haar cascade, LLaVA/Mistral GGUF). Obtain with
+# `python download_models.py` — the ONNX must be exported at 416 to match the C++ blob size.
+models/

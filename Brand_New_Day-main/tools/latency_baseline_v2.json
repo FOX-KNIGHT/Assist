@@ -1,0 +1,52 @@
+{
+  "meta": {
+    "frame_bytes": 20182,
+    "frame": "C:\\Users\\Ayush\\Documents\\assistive-navigation-system_combined\\assistive-navigation-system\\Brand_New_Day-main\\tools\\_bench_frame.jpg",
+    "when": "2026-09-02 00:03:43",
+    "n": 40,
+    "providers": [
+      "CUDAExecutionProvider",
+      "CPUExecutionProvider"
+    ],
+    "face_payload_bytes": 26912,
+    "runs": 3
+  },
+  "stages": {
+    "jpeg_decode": {
+      "p50": 1.8413999932818115,
+      "p95": 2.472499996656552,
+      "p99": 2.5361000007251278,
+      "n": 40
+    },
+    "detection_yolo": {
+      "p50": 12.773599999491125,
+      "p95": 19.62439999624621,
+      "p99": 23.42720000888221,
+      "n": 40
+    },
+    "depth": {
+      "p50": 15.207300006295554,
+      "p95": 22.434099999372847,
+      "p99": 25.20570000342559,
+      "n": 40
+    },
+    "process_frame_total": {
+      "p50": 30.510299999150448,
+      "p95": 42.98410000046715,
+      "p99": 46.684500004630536,
+      "n": 40
+    },
+    "speech_compose": {
+      "p50": 0.0015999976312741637,
+      "p95": 0.0031999952625483274,
+      "p99": 0.0031999952625483274,
+      "n": 40
+    },
+    "face_payload_b64": {
+      "p50": 0.05420000525191426,
+      "p95": 0.08109999180305749,
+      "p99": 0.17080000543501228,
+      "n": 40
+    }
+  }
+}

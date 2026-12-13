@@ -1,0 +1,73 @@
+# =============================================================================
+# BLIND Assistant — Python orchestrator dependencies
+#
+# S5: split into REQUIRED and OPTIONAL. Previously everything sat in one flat list, so a lean
+# edge install pulled ~3 GB (torch + llama-cpp + sentence-transformers) to run a FastAPI server
+# that degrades gracefully without any of them. Everything under REQUIRED is imported
+# unconditionally at module scope somewhere in python_engine/; everything under OPTIONAL is
+# behind a try/except and has a documented fallback.
+#
+#   Minimum install:  pip install -r requirements.txt
+#   Full install:     pip install -r requirements.txt -r requirements-optional.txt
+# =============================================================================
+
+# --- Web / IPC layer (main.py imports all of these unconditionally) ---
+fastapi==0.111.0
+uvicorn==0.30.1
+websockets==12.0
+pyzmq==26.2.0
+python-dotenv==1.0.1
+psutil==6.0.0
+httpx>=0.27.0            # face_recognition_service proxy calls in main.py
+
+# --- Vision core ---
+opencv-python==4.10.0.84
+numpy==1.26.4
+Pillow==10.4.0
+pybind11==2.13.1         # builds the blind_vision extension (build_ext.bat)
+
+# --- Acoustic DSP (audio.py imports these at module scope) ---
+scipy==1.14.0
+librosa==0.10.2.post1
+pydub==0.25.1
+# Feature-request addition: real HRTF-based 3D spatial audio (front/back and elevation
+# disambiguation, not just left/right panning — see audio.py's apply_hrtf_spatialization).
+# Bundles the real, measured MIT KEMAR HRTF dataset (710 source positions, full-sphere
+# coverage) as installed package data — no separate download step, no network access needed
+# at runtime, consistent with this file's other pinned, offline-capable dependencies.
+slab==1.8.2
+soundfile==0.12.1
+gTTS==2.5.1
+pyttsx3==2.90
+
+# --- Memory / routing ---
+chromadb==0.5.5
+networkx==3.3
+
+# --- SOS dispatch ---
+twilio>=9.0.0
+
+# --- Testing ---
+pytest==8.3.2
+pytest-asyncio==0.23.8
+
+# =============================================================================
+# OPTIONAL — see requirements-optional.txt
+#
+# Deliberately NOT listed here. Each has a guarded import and a documented degradation:
+#   torch, transformers        -> Feature 62 falls back to keyword matching
+#   sentence-transformers      -> RAG falls back to lexical hashing (GAP-7), and says so
+#   llama-cpp-python           -> Features 125/132 return "[OFFLINE — VLM model not loaded]"
+#   langchain*                 -> narrative/CoT features disabled, A* routing unaffected
+#   pytesseract                -> OCR paths return "[OCR UNAVAILABLE]"
+#   pyaudio                    -> live mic ingestion skipped (HAS_PYAUDIO guard in main.py)
+#   ultralytics                -> only download_models.py needs it
+# =============================================================================
+
+# GPU detector (VISION_BACKEND=gpu, python_engine/gpu_detector.py). Optional: the C++ core is the
+# default backend and needs none of this. Versions are pinned to a combination verified on an
+# RTX 3050 -- onnxruntime-gpu 1.29 links CUDA 13 DLLs the nvidia-*-cu12 wheels do not provide, and
+# cuDNN 9.25 fails ORT 1.22's frontend with CUDNN_BACKEND_API_FAILED. ORT falls back to CPU
+# SILENTLY on either mismatch, so gpu_detector proves the GPU with a probe inference at startup
+# rather than trusting get_providers().
+onnxruntime

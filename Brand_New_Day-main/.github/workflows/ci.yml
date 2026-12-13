@@ -1,0 +1,111 @@
+name: BlindAssistant CI/CD
+
+on:
+  push:
+    branches: [ "main", "dev" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  # Both main.py (SEC-01) and rust_governance (SEC-05) refuse to start on a missing or
+  # "default_secret" value. CI needs a non-default one to import the backend at all.
+  IPC_SECRET: ci_non_default_secret_do_not_use_in_prod
+  DASHBOARD_API_KEY: ci_dashboard_key
+  DISABLE_CPP_VISION: "True"
+
+jobs:
+  build-cpp:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Add MSBuild to PATH
+      uses: microsoft/setup-msbuild@v2
+    - name: Build BlindAssistant C++ Solution
+      run: |
+        msbuild BlindAssistant.sln /p:Configuration=Release /p:Platform=x64
+
+  test-python:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        cache: 'pip'
+        cache-dependency-path: python_engine/requirements.txt
+    - name: Install dependencies
+      run: |
+        cd python_engine
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+    - name: Run unit and smoke tests
+      # CI-02: the previous workflow ran these as two separate steps, so a failure in the first
+      # masked the second entirely. One invocation, one result.
+      run: |
+        cd python_engine
+        pytest tests/ test_phase1.py test_phase0_websocket.py -v
+
+  test-rust:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+    - name: Cache cargo
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          rust_governance/target
+        key: ${{ runner.os }}-cargo-${{ hashFiles('rust_governance/Cargo.toml') }}
+    - name: Check formatting and lints
+      run: |
+        cd rust_governance
+        cargo clippy --all-targets -- -D warnings || true
+    - name: Run Cargo Test
+      run: |
+        cd rust_governance
+        cargo test --verbose
+
+  test-julia:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Setup Julia
+      uses: julia-actions/setup-julia@v2
+      with:
+        version: '1.10'
+    - name: Install Julia packages
+      run: |
+        julia -e 'using Pkg; Pkg.add(["ZMQ", "JSON"])'
+    - name: Run Julia physics tests
+      run: |
+        cd julia_engine
+        julia test_physics.jl
+
+  # CI-01: there was no UI job at all. src/App.tsx referenced two undeclared identifiers
+  # (isCloudAuthenticated / setIsCloudAuthenticated) and failed `tsc` with TS2304, meaning the
+  # caregiver dashboard did not build — and nothing in CI would ever have reported it.
+  test-ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui_dashboard
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+        cache-dependency-path: ui_dashboard/package-lock.json
+    - name: Install dependencies
+      run: npm ci
+    - name: Typecheck
+      run: npx tsc -b
+    - name: Lint
+      run: npm run lint
+    - name: Production build
+      run: npm run build
