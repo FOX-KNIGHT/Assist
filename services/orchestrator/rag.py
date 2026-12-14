@@ -1,5 +1,6 @@
 import math
 import os
+import threading
 import time
 import json
 from dotenv import load_dotenv
@@ -63,7 +64,7 @@ class LexicalEmbeddingFunction(_ChromaEmbeddingFunction):
         vectors = []
         for document in input:
             vec = [0.0] * self.DIMENSIONS
-            tokens = _re.findall(r"[a-z0-9]+", str(document).lower())
+            tokens = _re.findall(r"[\w]+", str(document).lower())
             for token in tokens:
                 digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
                 index = int.from_bytes(digest[:4], "big") % self.DIMENSIONS
@@ -96,42 +97,53 @@ class RAGOrchestrator:
         # Boot-System.bat from the repo root and running `python main.py` from python_engine/
         # produced two different, silently diverging memories. Anchored to this file instead.
         # CHROMA_DB_PATH still allows an explicit override (e.g. a mounted volume in Docker).
+        from env_config import env_str
         default_db_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chroma_db")
-        # BUG-65: `.get(key, default)` returns the DEFAULT only when the key is absent. `.env.example`
-        # ships `CHROMA_DB_PATH=` with no value, and `load_dotenv()` sets it to the empty string —
-        # which is present, so the default was skipped and chromadb was handed "". That surfaces as
-        # `InternalError: unable to open database file`, which reads like a corrupt or locked
-        # database rather than a config default doing exactly what it was told. The same shape
-        # applies to every blank key that file ships (DASHBOARD_ORIGINS, TWILIO_*, FACE_REC_ENABLED).
-        db_path = os.environ.get("CHROMA_DB_PATH") or default_db_path
-        # Hardening (this pass): chromadb's default anonymized_telemetry posts to PostHog on
-        # every client/collection call. On a privacy-sensitive assistive device this is
-        # questionable on its own, and in any network-restricted deployment (offline, a locked-down
-        # LAN, or simply no signal) each call blocks on a connect timeout before failing, adding
-        # real latency to startup and to every RAG write — observed firsthand during this pass's
-        # live smoke test. Disabling it is one line and changes no behaviour otherwise.
-        self.chroma_client = chromadb.PersistentClient(
-            path=db_path,
-            settings=chromadb.Settings(anonymized_telemetry=False),
-        )
-        
+        db_path = env_str("CHROMA_DB_PATH", default_db_path)
+        settings = chromadb.Settings(anonymized_telemetry=False)
+        if db_path == ":memory:":
+            self.chroma_client = chromadb.EphemeralClient(settings=settings)
+        else:
+            self.chroma_client = chromadb.PersistentClient(
+                path=db_path,
+                settings=settings,
+            )
+
+        self.embedding_function = None
+        self.semantic_search_available = False
+        self._embed_dim = LexicalEmbeddingFunction.DIMENSIONS
+        self._chroma_lock = threading.RLock()
+        self._collection_names: dict[str, str] = {}
+        self._last_scene_sig: tuple | None = None
+        self._last_scene_ts: float = 0.0
         if HAS_SENTENCE_TRANSFORMERS:
             print("[RAG] Initializing local SentenceTransformer embeddings...")
-            self.embedding_function = SentenceTransformer("BAAI/bge-large-en-v1.5")
-            self.semantic_search_available = True
+            try:
+                local_only = os.environ.get("RAG_ONLINE_MODEL_DOWNLOAD", "0").strip().lower() not in ("1", "true", "yes")
+                self.embedding_function = SentenceTransformer(
+                    "BAAI/bge-large-en-v1.5",
+                    local_files_only=local_only,
+                )
+                dim_fn = getattr(self.embedding_function, "get_sentence_embedding_dimension", None)
+                dim = dim_fn() if callable(dim_fn) else None
+                self._embed_dim = int(dim) if dim else 1024
+                self.semantic_search_available = True
+            except Exception as e:
+                print(
+                    f"[RAG] SentenceTransformer unavailable locally ({type(e).__name__}: {e}) — "
+                    "falling back to DEGRADED lexical mode (no network download)."
+                )
+                self.embedding_function = None
+                self.semantic_search_available = False
+                self._embed_dim = LexicalEmbeddingFunction.DIMENSIONS
         else:
-            # GAP-7: see LexicalEmbeddingFunction. The old message called this "default
-            # embeddings", which read like a benign fallback; what it actually meant was that
-            # Chroma would try to download a model on the first query and hang offline.
+            # GAP-7: see LexicalEmbeddingFunction.
             print("[RAG] sentence-transformers not installed — memory search is running in "
                   "DEGRADED lexical mode (term overlap only, no semantic matching).")
-            self.embedding_function = None
-            self.semantic_search_available = False
 
-        # GAP-7: pin a download-free embedding function whenever there is no local model, so no
-        # Chroma call can reach the network. When SentenceTransformer *is* present we still pass
-        # explicit embeddings on every add/query, so Chroma's own function is never consulted.
-        self._chroma_ef = None if HAS_SENTENCE_TRANSFORMERS else LexicalEmbeddingFunction()
+        # GAP-7: pin a download-free embedding function whenever semantic model is inactive,
+        # so no Chroma call can reach the network or trigger the default S3 downloader.
+        self._chroma_ef = None if self.semantic_search_available else LexicalEmbeddingFunction(self._embed_dim)
 
         self.memory_collection = self._get_collection("episodic_memory")
         self.spatial_collection = self._get_collection("spatial_memory")
@@ -155,18 +167,55 @@ class RAGOrchestrator:
             print(f"[RAG] Active LLM: {self.llm.__class__.__name__} - CoT reasoning and proactive queries enabled.")
 
     def _get_collection(self, name: str):
-        """GAP-7: the ONLY sanctioned way to obtain a collection.
+        """GAP-7: obtain a Chroma collection with download-free fallback & dimension safety."""
+        with self._chroma_lock:
+            col_name = name
+            ef = self._chroma_ef
+            if ef is not None:
+                col = self.chroma_client.get_or_create_collection(name=col_name, embedding_function=ef)
+            else:
+                col = self.chroma_client.get_or_create_collection(name=col_name)
+            try:
+                if col.count() > 0:
+                    peeked = col.peek(limit=1)
+                    embs = (peeked or {}).get("embeddings") or []
+                    if embs and embs[0] is not None and len(embs[0]) != self._embed_dim:
+                        scoped = f"{name}_d{self._embed_dim}"
+                        col = (
+                            self.chroma_client.get_or_create_collection(name=scoped)
+                            if ef is None
+                            else self.chroma_client.get_or_create_collection(name=scoped, embedding_function=ef)
+                        )
+                        col_name = scoped
+            except Exception:
+                pass
+            self._collection_names[name] = col_name
+            return col
 
-        Every collection must carry the download-free embedding function when no local model is
-        installed. This was a closure inside __init__, so `_index_manual` (added later) created
-        its collection bare and silently reintroduced the network fetch. Making it a method means
-        a new call site inherits the guarantee instead of having to remember it.
-        """
-        if self._chroma_ef is not None:
-            return self.chroma_client.get_or_create_collection(
-                name=name, embedding_function=self._chroma_ef
-            )
-        return self.chroma_client.get_or_create_collection(name=name)
+    def _safe_collection_add(self, attr_name: str, base_name: str, **kwargs):
+        with self._chroma_lock:
+            col = getattr(self, attr_name)
+            try:
+                col.add(**kwargs)
+            except Exception as e:
+                if "dimension" in str(e).lower():
+                    scoped = self._get_collection(f"{base_name}_d{self._embed_dim}")
+                    setattr(self, attr_name, scoped)
+                    scoped.add(**kwargs)
+                else:
+                    raise
+
+    def _safe_collection_query(self, attr_name: str, base_name: str, **kwargs):
+        with self._chroma_lock:
+            col = getattr(self, attr_name)
+            try:
+                return col.query(**kwargs)
+            except Exception as e:
+                if "dimension" in str(e).lower():
+                    scoped = self._get_collection(f"{base_name}_d{self._embed_dim}")
+                    setattr(self, attr_name, scoped)
+                    return scoped.query(**kwargs)
+                raise
 
     def _embed_documents(self, documents: list[str]) -> list[list[float]] | None:
         """Helper to generate local embeddings."""
@@ -370,7 +419,7 @@ class RAGOrchestrator:
         if self.manual_collection.count() > 0:
             return self.manual_collection.count()
 
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         candidates = [
             os.path.join(base_dir, "README.md"),
             os.path.join(base_dir, "MVP_SCOPE.md"),
@@ -706,11 +755,20 @@ class RAGOrchestrator:
             return results['documents'][0][0]
         return f"I don't remember seeing a {object_name} recently."
 
+    SCENE_DEDUP_INTERVAL_S = 2.0
+
     def process_scene(self, visual_tags: list, location: str):
         """Core Episodic Memory Loop: Logs the scene and checks for proactive alerts."""
         if not visual_tags:
             return
-            
+
+        now_mono = time.monotonic()
+        sig = (tuple(sorted(str(t) for t in visual_tags)), str(location))
+        if sig == self._last_scene_sig and (now_mono - self._last_scene_ts) < self.SCENE_DEDUP_INTERVAL_S:
+            return
+        self._last_scene_sig = sig
+        self._last_scene_ts = now_mono
+
         scene_desc = f"At {location}, I see: {', '.join(visual_tags)}."
         doc_id = f"scene_{datetime.now().timestamp()}"
         
@@ -724,9 +782,14 @@ class RAGOrchestrator:
             if embeddings: kwargs["embeddings"] = embeddings
             
             try:
-                self.memory_collection.add(**kwargs)
-                self._enforce_capacity(self.memory_collection, limit=1000)
-                
+                self._safe_collection_add("memory_collection", "episodic_memory", **kwargs)
+                with self._chroma_lock:
+                    self._enforce_capacity(self.memory_collection, limit=1000)
+
+                # Feed temporal knowledge graph for long-horizon environment tracking
+                for tag in visual_tags:
+                    self.record_temporal_observation(str(tag), location, state="present")
+
                 # Log critical objects to spatial memory
                 if any(tag in ["keys", "wallet", "phone"] for tag in visual_tags):
                     for tag in visual_tags:
@@ -740,7 +803,6 @@ class RAGOrchestrator:
             except Exception as e:
                 print(f"[RAG] Async write error: {e}")
 
-        import threading
         threading.Thread(target=write_task, daemon=True).start()
 
     # --- Phase 3 Features ---
@@ -812,11 +874,33 @@ class RAGOrchestrator:
 
         return valid_tags
 
+    def synthesize(self, docs: list[str], title: str = "Memory Summary") -> str:
+        """Compress multiple episodic observations into a single persisted summary."""
+        cleaned = [str(d).strip() for d in (docs or []) if str(d).strip()]
+        if not cleaned:
+            return ""
+        if self.llm and HAS_LANGCHAIN:
+            try:
+                prompt = PromptTemplate.from_template(
+                    "Compress the following old memory logs into a concise summary retaining key facts: {logs}"
+                )
+                chain = prompt | self.llm
+                resp = chain.invoke({"logs": json.dumps(cleaned[:20])})
+                text = getattr(resp, "content", str(resp)).strip()
+                if text:
+                    return text
+            except Exception as e:
+                print(f"[RAG] Synthesize fallback ({e})")
+        unique = list(dict.fromkeys(cleaned))
+        joined = "; ".join(unique[:8])
+        return f"{title} ({len(unique)} items): {joined[:400]}"
+
     def forgetting_curve_cleanup(self):
         """Feature 87: Forgetting Curve Algorithms with LLM Summarization."""
         print("[RAG] Initiating Forgetting Curve cleanup...")
         try:
-            all_docs = self.memory_collection.get()
+            with self._chroma_lock:
+                all_docs = self.memory_collection.get()
             if not all_docs or not all_docs.get('ids'):
                 print("[RAG] Memory collection is empty. Nothing to clean.")
                 return
@@ -831,6 +915,8 @@ class RAGOrchestrator:
             for doc_id, meta, doc_text in zip(all_docs['ids'], all_docs['metadatas'], all_docs['documents']):
                 if any(critical in doc_text.lower() for critical in ["keys", "wallet", "passport"]):
                     continue
+                if isinstance(meta, dict) and meta.get("type") == "compressed_summary":
+                    continue
                     
                 try:
                     timestamp_str = doc_id.split('_')[1]
@@ -838,20 +924,26 @@ class RAGOrchestrator:
                     if current_time - doc_time > seven_days:
                         ids_to_delete.append(doc_id)
                         docs_to_summarize.append(doc_text)
-                except Exception as e:
+                except Exception:
                     pass
                     
             if ids_to_delete:
-                if self.llm and docs_to_summarize:
-                    # Compress memories before deletion
-                    prompt = PromptTemplate.from_template(
-                        "Compress the following old memory logs into a concise summary retaining key wisdom: {logs}"
-                    )
-                    chain = prompt | self.llm
-                    summary = chain.invoke({"logs": json.dumps(docs_to_summarize[:20])}) # limit size
-                    print(f"[RAG] Memory Compression Summary: {summary.content}")
+                summary_text = self.synthesize(docs_to_summarize, title="Archived episodic summary")
+                if summary_text:
+                    print(f"[RAG] Memory Compression Summary: {summary_text}")
+                    sum_id = f"summary_{datetime.now().timestamp()}"
+                    embs = self._embed_documents([summary_text])
+                    sum_kwargs = {
+                        "documents": [summary_text],
+                        "metadatas": [{"type": "compressed_summary", "count": len(docs_to_summarize), "time": str(datetime.now())}],
+                        "ids": [sum_id],
+                    }
+                    if embs:
+                        sum_kwargs["embeddings"] = embs
+                    self._safe_collection_add("memory_collection", "episodic_memory", **sum_kwargs)
                     
-                self.memory_collection.delete(ids=ids_to_delete)
+                with self._chroma_lock:
+                    self.memory_collection.delete(ids=ids_to_delete)
                 print(f"[RAG] Forgetting Curve applied: Deleted {len(ids_to_delete)} outdated episodic memories.")
             else:
                 print("[RAG] Forgetting Curve applied: No memories met deletion criteria.")
@@ -908,41 +1000,48 @@ If no, reply with 'NONE'."""
         was silently never written — exactly on the high-urgency frames that needed it most.
         `scene_data` also arrives as a list of tags, so it is normalised to text here.
         """
-        if isinstance(scene_data, (list, tuple, set)):
-            scene_data = ", ".join(str(s) for s in scene_data)
-        scene_data = f"{scene_data} (at {location})" + (f" — {note}" if note else "")
+        raw_entities = [str(s).strip() for s in (scene_data if isinstance(scene_data, (list, tuple, set)) else [scene_data]) if str(s).strip()]
+        scene_summary = ", ".join(raw_entities)
+        scene_desc = f"{scene_summary} (at {location})" + (f" — {note}" if note else "")
 
+        for ent in raw_entities[:5]:
+            self.record_temporal_observation(ent, location, state="threat")
+
+        cot_type = "threat_cot"
         if not self.llm:
-            cot_reasoning = f"Detected {scene_data}. Logging without deep reasoning (No LLM)."
+            cot_reasoning = f"Detected {scene_desc}. Logged offline without LLM reasoning."
+            cot_type = "threat_cot_offline"
             print(f"[RAG CoT] {cot_reasoning}")
-            return
-
-        try:
-            prompt = PromptTemplate.from_template(
-                """You are the cognitive safety engine for a visually impaired user. 
+        else:
+            try:
+                prompt = PromptTemplate.from_template(
+                    """You are the cognitive safety engine for a visually impaired user. 
 A threat was detected: '{scene}'. 
 Generate a 1-sentence 'Chain of Thought' reasoning explaining WHY this is dangerous and what action should be taken.
 Example: 'Detected a large object moving at high speed; trajectory intersects user in 2s, initiating evasive right-step command.'"""
-            )
-            chain = prompt | self.llm
-            response = chain.invoke({"scene": scene_data})
-            cot_reasoning = response.content.strip()
-            
-            print(f"[RAG CoT] Logged threat reasoning: {cot_reasoning}")
-            
-            # Log into episodic memory
+                )
+                chain = prompt | self.llm
+                response = chain.invoke({"scene": scene_desc})
+                cot_reasoning = response.content.strip()
+                print(f"[RAG CoT] Logged threat reasoning: {cot_reasoning}")
+            except Exception as e:
+                cot_reasoning = f"Detected {scene_desc}. LLM fallback log ({type(e).__name__})."
+                cot_type = "threat_cot_offline"
+                print(f"[RAG CoT Error] {e}")
+
+        try:
             doc_id = f"cot_{datetime.now().timestamp()}"
             embeddings = self._embed_documents([cot_reasoning])
             kwargs = {
                 "documents": [cot_reasoning],
-                "metadatas": [{"type": "threat_cot", "time": str(datetime.now())}],
-                "ids": [doc_id]
+                "metadatas": [{"type": cot_type, "location": str(location), "time": str(datetime.now())}],
+                "ids": [doc_id],
             }
-            if embeddings: kwargs["embeddings"] = embeddings
-            self.memory_collection.add(**kwargs)
-            
+            if embeddings:
+                kwargs["embeddings"] = embeddings
+            self._safe_collection_add("memory_collection", "episodic_memory", **kwargs)
         except Exception as e:
-            print(f"[RAG CoT Error] {e}")
+            print(f"[RAG CoT Persistence Error] {e}")
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ without a phone, an operator, or a running orchestrator.
 
 from __future__ import annotations
 
+import math as _math
 import time as _time
 import uuid as _uuid
 
@@ -141,7 +142,7 @@ def parse_command(payload: dict, *, session_id: str | None, now: float | None = 
             direction = float(direction)
         except (TypeError, ValueError):
             return None, "direction_deg must be a number"
-        if not -180.0 <= direction <= 180.0:
+        if not _math.isfinite(direction) or not -180.0 <= direction <= 180.0:
             return None, "direction_deg must be within -180..180"
 
     distance = payload.get("distance_m")
@@ -150,14 +151,17 @@ def parse_command(payload: dict, *, session_id: str | None, now: float | None = 
             distance = float(distance)
         except (TypeError, ValueError):
             return None, "distance_m must be a number"
-        if distance <= 0 or distance > 100:
+        if not _math.isfinite(distance) or distance <= 0 or distance > 100:
             return None, "distance_m must be within 0..100"
 
+    raw_ttl = payload.get("ttl_s", DEFAULT_TTL_S)
+    if raw_ttl is None:
+        return None, "ttl_s must be positive"
     try:
-        ttl = float(payload.get("ttl_s", DEFAULT_TTL_S))
+        ttl = float(raw_ttl)
     except (TypeError, ValueError):
         return None, "ttl_s must be a number"
-    if ttl <= 0:
+    if not _math.isfinite(ttl) or ttl <= 0:
         return None, "ttl_s must be positive"
 
     return GuidanceCommand(
@@ -228,6 +232,19 @@ def arbitrate(command: GuidanceCommand, detections, *, now: float,
 
     side = _SIDE_FOR.get(command.type)
     if side:
+        # Block remote movement instructions when local perception sees uncalibrated/relative-only depth.
+        for det in detections or []:
+            if det.get("depth_is_relative") and int(det.get("hazard_level", 0) or 0) >= 2:
+                return {
+                    "outcome": SAFETY_OVERRIDE,
+                    "speak": "Stop.",
+                    "command_id": command.command_id,
+                    "reason": (f"local perception reports uncalibrated relative depth for "
+                               f"{det.get('label', 'an obstacle')}; refusing remote movement"),
+                    "blocked_by": {"label": det.get("label", "obstacle"),
+                                   "depth_m": det.get("depth_m"),
+                                   "hazard_level": det.get("hazard_level")},
+                }
         blocker = _blocking_object(detections, side)
         if blocker is not None:
             label = blocker.get("label", "an obstacle")
@@ -283,7 +300,9 @@ class GuidanceChannel:
                           "reason": f"replaced by {command.command_id}"})
 
         result = arbitrate(command, detections, now=now, session_id=session_id)
-        if command.type == CANCEL:
+        if command.type in (CANCEL, STOP) and result["outcome"] == ACCEPTED:
+            self.active = command if command.type == STOP else None
+        elif result["outcome"] in (SAFETY_OVERRIDE, REJECTED, EXPIRED):
             self.active = None
         elif result["outcome"] == ACCEPTED:
             self.active = command

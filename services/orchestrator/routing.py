@@ -93,21 +93,33 @@ class RoutingEngine:
         only because it asserted on string non-emptiness."""
         return str(name).strip().lower().replace(" ", "_").replace("-", "_")
 
+    MAX_GPS_ACCURACY_M = 25.0
+    MAX_MAP_MATCH_RADIUS_M = 150.0
+
+    @staticmethod
+    def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+        r = 6371000.0
+        p1, p2 = math.radians(lat1), math.radians(lat2)
+        dp = math.radians(lat2 - lat1)
+        dl = math.radians(lon2 - lon1)
+        a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+        return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
     # Feature 118: Multi-Objective Routing (FASTEST / SAFEST / FAMILIAR)
     def get_route(self, current_location: str = "Living Room", destination: str = None, objective: str = "SAFEST") -> str:
         """Returns the next navigation step based on Multi-Objective A* graph search."""
         if current_location.startswith("$G"):
             gps_data = self.parse_rtk_gps_nmea(current_location)
             if gps_data:
-                # Map-matching to nearest node using Euclidean distance
-                closest_node = "front_door"
-                min_dist = float('inf')
-                for node, data in self.graph.nodes(data=True):
-                    if data.get('lat') is not None and data.get('lon') is not None:
-                        dist = math.sqrt((data['lat'] - gps_data['latitude'])**2 + (data['lon'] - gps_data['longitude'])**2)
-                        if dist < min_dist:
-                            min_dist = dist
-                            closest_node = node
+                if gps_data.get("fix_quality", 0) == 0 or gps_data.get("accuracy_m") is None:
+                    return f"[ROUTE: {objective}] No GPS fix available. Proceed carefully."
+                if float(gps_data["accuracy_m"]) > self.MAX_GPS_ACCURACY_M:
+                    return (f"[ROUTE: {objective}] GPS accuracy too poor "
+                            f"({gps_data['accuracy_m']:.1f}m). Proceed carefully.")
+                closest_node = self._map_match(gps_data)
+                if not closest_node:
+                    return (f"[ROUTE: {objective}] Outside mapped floor plan radius "
+                            f"({self.MAX_MAP_MATCH_RADIUS_M:.0f}m). Proceed carefully.")
                 print(f"[ROUTING] GPS Parsed: {gps_data['latitude']}, {gps_data['longitude']}. Map-matched to: {closest_node}")
                 current_location = closest_node
             else:
@@ -400,10 +412,18 @@ class RoutingEngine:
                     landmark = phrase
                     break
 
+            edge_instr = str(edge.get("instruction", f"continue to {readable}")).strip()
+            caution_suffix = ""
+            for marker in ("CAUTION:", "WARNING:"):
+                if marker in edge_instr:
+                    caution_suffix = " " + edge_instr[edge_instr.index(marker):].strip()
+                    break
+
             if landmark:
-                legs.append(f"follow {landmark} to {readable}")
+                leg = f"follow {landmark} to {readable}{caution_suffix}"
+                legs.append(leg.rstrip("."))
             else:
-                legs.append(str(edge.get("instruction", f"continue to {readable}")).rstrip("."))
+                legs.append(edge_instr.rstrip("."))
 
         if len(legs) == 1:
             return f"Landmark route: {legs[0]}."
@@ -423,29 +443,68 @@ class RoutingEngine:
             return {"role": "solo", "pace_delta": 0.0, "lateral_m": 0.0,
                     "spoken": "No one else is walking with you."}
 
-        ox, oy = float(own_position[0]), float(own_position[1])
-        positions = [(float(p.get("x", 0.0)), float(p.get("y", 0.0))) for p in peers]
+        try:
+            ox = float(own_position[0])
+            oy = float(own_position[1])
+        except (TypeError, ValueError, IndexError):
+            return {"role": "solo", "pace_delta": 0.0, "lateral_m": 0.0, "stragglers": [],
+                    "spoken": "Platoon position unavailable."}
+        if not (math.isfinite(ox) and math.isfinite(oy)):
+            return {"role": "solo", "pace_delta": 0.0, "lateral_m": 0.0, "stragglers": [],
+                    "spoken": "Platoon position unavailable."}
+
+        positions = []
+        valid_peers = []
+        for p in peers:
+            try:
+                px = float(p.get("x") if p.get("x") is not None else 0.0)
+                py = float(p.get("y") if p.get("y") is not None else 0.0)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(px) and math.isfinite(py):
+                positions.append((px, py))
+                valid_peers.append(p)
+        if not valid_peers:
+            return {"role": "solo", "pace_delta": 0.0, "lateral_m": 0.0, "stragglers": [],
+                    "spoken": "No one else is walking with you."}
 
         leader_y = max([oy] + [p[1] for p in positions])
         is_leader = abs(leader_y - oy) < 0.5
 
         MAX_SEPARATION_M = 8.0
-        stragglers = [p for p, (px, py) in zip(peers, positions)
+        stragglers = [p for p, (px, py) in zip(valid_peers, positions)
                       if math.hypot(px - ox, py - oy) > MAX_SEPARATION_M]
+        separated_ahead = any(py - oy > MAX_SEPARATION_M for _, py in positions)
 
-        mean_x = (ox + sum(p[0] for p in positions)) / (len(positions) + 1)
+        in_group = [(px, py) for p, (px, py) in zip(valid_peers, positions)
+                    if math.hypot(px - ox, py - oy) <= MAX_SEPARATION_M]
+        mean_x = (ox + sum(p[0] for p in (in_group or positions))) / (len(in_group or positions) + 1)
         lateral = mean_x - ox
 
-        mean_speed = (own_speed_mps + sum(float(p.get("speed", own_speed_mps)) for p in peers)) \
-            / (len(peers) + 1)
-        pace_delta = mean_speed - own_speed_mps
+        safe_own_speed = own_speed_mps if math.isfinite(own_speed_mps) and own_speed_mps >= 0.0 else 1.2
+        peer_speeds = []
+        for p in valid_peers:
+            sp = p.get("speed")
+            try:
+                sp_f = float(sp) if sp is not None else safe_own_speed
+            except (TypeError, ValueError):
+                sp_f = safe_own_speed
+            peer_speeds.append(sp_f if math.isfinite(sp_f) and sp_f >= 0.0 else safe_own_speed)
+
+        mean_speed = (safe_own_speed + sum(peer_speeds)) / (len(peer_speeds) + 1)
+        pace_delta = mean_speed - safe_own_speed
 
         if stragglers:
             names = ", ".join(str(p.get("id", "someone")) for p in stragglers)
+            spoken_msg = (
+                f"Slow down — {names} has fallen behind the group."
+                if not separated_ahead
+                else f"Regroup — {names} has separated from the group ({'some fallen behind' if len(stragglers) > 1 else 'formation fallen behind'})."
+            )
             return {"role": "leader" if is_leader else "follower",
                     "pace_delta": round(pace_delta, 2), "lateral_m": round(lateral, 2),
                     "stragglers": [str(p.get("id", "")) for p in stragglers],
-                    "spoken": f"Slow down — {names} has fallen behind the group."}
+                    "spoken": spoken_msg}
 
         parts = []
         if pace_delta > 0.15:
@@ -682,16 +741,27 @@ class RoutingEngine:
                 f"{'s' if len(path) - 1 != 1 else ''} away. {first_step}")
 
     def _map_match(self, gps_fix: dict) -> str:
-        """Shared map-matching: nearest graph node to a GPS fix (extracted from get_route)."""
+        """Shared map-matching: nearest graph node to a GPS fix, gated by fix quality & max radius."""
         if not gps_fix:
             return ""
-        closest, min_dist = "", float("inf")
+        if gps_fix.get("fix_quality", 1) == 0:
+            return ""
+        acc = gps_fix.get("accuracy_m")
+        if acc is not None and (not math.isfinite(float(acc)) or float(acc) > self.MAX_GPS_ACCURACY_M):
+            return ""
+        lat = gps_fix.get("latitude")
+        lon = gps_fix.get("longitude")
+        if lat is None or lon is None or not (math.isfinite(float(lat)) and math.isfinite(float(lon))):
+            return ""
+        closest, min_dist_m = "", float("inf")
         for node, data in self.graph.nodes(data=True):
             if data.get("lat") is None or data.get("lon") is None:
                 continue
-            dist = math.hypot(data["lat"] - gps_fix["latitude"], data["lon"] - gps_fix["longitude"])
-            if dist < min_dist:
-                min_dist, closest = dist, node
+            dist_m = self._haversine_m(float(lat), float(lon), float(data["lat"]), float(data["lon"]))
+            if dist_m < min_dist_m:
+                min_dist_m, closest = dist_m, node
+        if min_dist_m > self.MAX_MAP_MATCH_RADIUS_M:
+            return ""
         return closest
 
     # Feature 113: Progressive Independence Mode
