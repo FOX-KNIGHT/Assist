@@ -1,6 +1,10 @@
 # OS & Editor files
 .DS_Store
+**/.DS_Store
 Thumbs.db
+.vscode/
+.idea/
+.vs/
 
 # Python caches & virtual environments
 __pycache__/
@@ -10,32 +14,64 @@ __pycache__/
 .venv/
 venv/
 env/
+*.so
+*.pyd
 
-# Environment secrets
+# Environment secrets (NEVER commit real secrets)
 .env
 .env.*
 !.env.example
+apps/console/.env
 
-# Built mobile binaries & Android Gradle build outputs
+# Mobile binaries, keystores, and Flutter build outputs
 *.apk
 *.aab
 *.keystore
 *.jks
 key.properties
-admin_app/android/build/
-blind app/android/build/
+apps/caregiver/build/
+apps/caregiver/.dart_tool/
+apps/sensor_bridge/build/
+apps/sensor_bridge/.dart_tool/
 
-# Runtime logs, crash dumps, and local databases/backups
-Brand_New_Day-main/logs/*.log
-Brand_New_Day-main/python_engine/llama.log
-Brand_New_Day-main/crash_dump_*.json
-Brand_New_Day-main/rust_governance/crash_dump_*.json
-Brand_New_Day-main/python_engine/chroma_db*/
-Brand_New_Day-main/face_recognition_service/gallery.json
-Brand_New_Day-main/face_recognition_service/gallery.json.raw-backup
+# Node.js
+apps/console/node_modules/
+apps/console/dist/
+.npm
 
-# Graphify internal caches and machine-specific path markers
-graphify-out/cache/
-graphify-out/.graphify_python
-graphify-out/.graphify_root
-graphify-out/.graphify_labels.json
+# Rust
+native/safety_governance/target/
+native/safety_governance/Cargo.lock
+
+# C++ / OpenCV vendor drop & build outputs
+native/vision_core/build/
+native/vision_core/x64/
+native/opencv/build/
+native/opencv/sources/
+build/
+bin/
+x64/
+*.obj
+*.exe
+*.dll
+*.pdb
+*.msix
+
+# Models (large ONNX/GGUF/PT weights downloaded via scripts/download_models.py)
+models/
+
+# Runtime logs, crash dumps, session captures, ChromaDB stores, local face galleries
+logs/*.log
+llama.log
+*.ses
+:memory:.ses
+*.bin
+*.wav
+fake_gps.log
+crash_dump_*.json
+**/crash_dump_*.json
+services/orchestrator/chroma_db*/
+services/orchestrator/build/
+services/face_recognition/gallery.json
+services/face_recognition/gallery.json.raw-backup
+services/julia_physics/Manifest.toml
