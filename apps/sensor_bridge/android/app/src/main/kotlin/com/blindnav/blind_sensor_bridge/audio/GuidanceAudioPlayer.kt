@@ -8,6 +8,7 @@ import java.io.DataInputStream
 import java.io.File
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
@@ -41,23 +42,30 @@ class GuidanceAudioPlayer(private val context: Context) {
 
     @Volatile private var running = true
     @Volatile private var currentPlayer: MediaPlayer? = null
+    @Volatile private var activeLatch: CountDownLatch? = null
     @Volatile private var readerThread: Thread? = null
+    @Volatile private var playerThread: Thread? = null
+    private val clipQueue = LinkedBlockingQueue<Pair<Int, ByteArray>>()
 
     /** Called from [AudioPlaybackServer]'s accept loop with a freshly-accepted socket. */
     fun handleClient(socket: Socket) {
-        // Last connection wins, same rule as the sensor server: stop any in-flight playback and
-        // reader loop tied to a previous, now-superseded connection before starting this one.
+        clipQueue.clear()
         stopCurrentPlayback()
         readerThread?.interrupt()
+        playerThread?.interrupt()
 
-        val thread = Thread({ readLoop(socket) }, "guidance-audio-reader")
-        readerThread = thread
-        thread.start()
+        val pThread = Thread({ playWorker() }, "guidance-audio-player").also { it.start() }
+        playerThread = pThread
+
+        val rThread = Thread({ readLoop(socket) }, "guidance-audio-reader").also { it.start() }
+        readerThread = rThread
     }
 
     fun stop() {
         running = false
+        clipQueue.clear()
         readerThread?.interrupt()
+        playerThread?.interrupt()
         stopCurrentPlayback()
     }
 
@@ -65,23 +73,41 @@ class GuidanceAudioPlayer(private val context: Context) {
         socket.use { s ->
             val input = DataInputStream(s.getInputStream())
             try {
-                while (running) {
+                while (running && !Thread.currentThread().isInterrupted) {
                     val formatByte = input.readUnsignedByte()
                     val length = input.readInt()
+                    if (formatByte == FORMAT_CANCEL) {
+                        if (length in 1..MAX_CLIP_BYTES) {
+                            val skipBuf = ByteArray(length)
+                            input.readFully(skipBuf)
+                        }
+                        clipQueue.clear()
+                        stopCurrentPlayback()
+                        continue
+                    }
                     if (length <= 0 || length > MAX_CLIP_BYTES) {
                         Log.w(TAG, "rejecting clip with implausible length $length bytes")
                         return
                     }
                     val payload = ByteArray(length)
                     input.readFully(payload)
-                    playClip(formatByte, payload)
+                    clipQueue.offer(Pair(formatByte, payload))
                 }
             } catch (e: Exception) {
-                // A closed/reset socket here is the normal way a session ends (laptop
-                // disconnects, or a new connection superseded this one) — not an error worth
-                // more than a log line, matching how TcpPacketServer treats the same situation
-                // on the sensor-streaming side.
                 Log.i(TAG, "audio connection closed: ${e.message}")
+            }
+        }
+    }
+
+    private fun playWorker() {
+        while (running && !Thread.currentThread().isInterrupted) {
+            try {
+                val (formatByte, payload) = clipQueue.take()
+                playClip(formatByte, payload)
+            } catch (_: InterruptedException) {
+                break
+            } catch (e: Exception) {
+                Log.e(TAG, "playWorker error", e)
             }
         }
     }
@@ -121,6 +147,7 @@ class GuidanceAudioPlayer(private val context: Context) {
         val latch = CountDownLatch(1)
         val player = MediaPlayer()
         currentPlayer = player
+        activeLatch = latch
         try {
             player.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -148,10 +175,12 @@ class GuidanceAudioPlayer(private val context: Context) {
             } catch (_: Exception) {
             }
             if (currentPlayer === player) currentPlayer = null
+            if (activeLatch === latch) activeLatch = null
         }
     }
 
     private fun stopCurrentPlayback() {
+        activeLatch?.countDown()
         currentPlayer?.let { p ->
             try {
                 if (p.isPlaying) p.stop()
@@ -163,12 +192,14 @@ class GuidanceAudioPlayer(private val context: Context) {
             }
         }
         currentPlayer = null
+        activeLatch = null
     }
 
     companion object {
         private const val TAG = "GuidanceAudioPlayer"
         const val FORMAT_WAV = 0
         const val FORMAT_MP3 = 1
+        const val FORMAT_CANCEL = 2
 
         // A generous ceiling for one spoken utterance — real clips from generate_speech are a
         // handful of words. Guards against a malformed length field wedging playback rather than
