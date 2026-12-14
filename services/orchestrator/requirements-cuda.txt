@@ -1,0 +1,4 @@
+# Windows + NVIDIA CUDA 12 vision dependencies (install INSTEAD of CPU onnxruntime)
+# Matches the verified RTX 3050 CUDA 12 / cuDNN 9.8 bundle documented in .env.example.
+onnxruntime-gpu==1.22.0; sys_platform == "win32"
+nvidia-cudnn-cu12==9.8.0.87; sys_platform == "win32"
