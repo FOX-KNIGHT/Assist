@@ -147,16 +147,32 @@ def _urgency_of(det: dict) -> int:
     return int(det.get("hazard_level", 0) or 0)
 
 
-def compose(detections, *, halt: bool = False, reflex: str = "") -> str:
+def _hazard_phrase(hazards, adl_warning: str = "") -> str:
+    """Distill non-YOLO hazard alerts (Overhang, Drop-off, ADL, wet surface) into a number-free cue."""
+    if adl_warning and ("CRITICAL" in adl_warning or "WARNING" in adl_warning):
+        if "stove" in adl_warning.lower() or "burner" in adl_warning.lower():
+            return "Stop. Hot appliance ahead."
+        return "Caution. Hazard nearby."
+    for h in (hazards or ()):
+        low = str(h).lower()
+        if "drop-off" in low or "negative obstacle" in low or "stair" in low:
+            return "Stop. Drop-off ahead."
+        if "overhang" in low:
+            return "Duck. Overhead hazard ahead."
+        if "wet" in low or "slippery" in low or "puddle" in low:
+            return "Caution. Slippery surface ahead."
+    return ""
+
+
+def compose(detections, *, halt: bool = False, reflex: str = "",
+            hazards=None, adl_warning: str = "") -> str:
     """The sentence the user hears. Never contains a number.
 
-    `halt` is set when a higher tier has already decided to stop the user (a critical Julia TTC
+    `halt` is set when a higher tier has already decided to stop the user (a critical physics
     verdict, a rejected safety consensus). `reflex` is the peripheral-vision override, which
     outranks everything because it fires before classification.
     """
     if reflex:
-        # The reflex is pre-classification by design (Feature 22): it knows something entered
-        # the periphery fast, not what it was. Say exactly that and no more.
         return "Stop."
 
     ranked = sorted(
@@ -164,28 +180,32 @@ def compose(detections, *, halt: bool = False, reflex: str = "") -> str:
         key=_hazard_rank,
     )
 
+    non_yolo_cue = _hazard_phrase(hazards, adl_warning)
+
     if not ranked:
-        return "Stop." if halt else "Path clear."
+        if halt:
+            return "Stop."
+        if non_yolo_cue:
+            return non_yolo_cue
+        return "Path clear."
 
     subject = ranked[0]
     name = _with_article(str(subject.get("label", "")))
     side = _side_of(subject)
     near = _proximity_word(subject)
 
-    # Critical, or told to halt from above: the instruction is to stop, and the object is named
-    # so the user knows what they are stopping for and can reason about their next move.
     if halt or _urgency_of(subject) >= 3:
         where = f" {near}" if near else (f" on the {side}" if side != "ahead" else "")
         return f"Stop. {name.capitalize()}{where}.".replace("  ", " ")
 
-    # Dead ahead: a sidestep must be given a direction, or it is not an instruction.
+    if non_yolo_cue:
+        return non_yolo_cue
+
     if side == "ahead":
         go = _clearer_side(ranked, subject)
         where = f" {near}" if near else ""
         return f"Move {go} to avoid {name}{where}."
 
-    # Off to one side: move away from it. "Slightly" when it is close enough to matter but not
-    # in the path.
     go = "left" if side == "right" else "right"
     lat = abs(subject.get("lateral_m", 0.0) or 0.0)
     adverb = "slightly " if lat < _LATERAL_CLEAR_M else ""

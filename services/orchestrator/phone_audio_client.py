@@ -28,6 +28,7 @@ and plays what this sends; only real hardware running the actual Kotlin code can
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import socket
 import struct
@@ -37,9 +38,12 @@ logger = logging.getLogger(__name__)
 
 FORMAT_WAV = 0
 FORMAT_MP3 = 1
+FORMAT_CANCEL = 2
+MAX_CLIP_BYTES = 5 * 1024 * 1024  # Match GuidanceAudioPlayer.kt MAX_CLIP_BYTES
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 9101  # laptop-local end of `adb forward tcp:9101 tcp:9001` — see module docstring
 CONNECT_TIMEOUT_S = 0.5
+AUTH_TIMEOUT_S = 3.0
 SEND_TIMEOUT_S = 2.0
 
 # AUDIO-11. How long to watch a newly-opened connection to see whether the peer immediately drops
@@ -59,14 +63,10 @@ ENV_PORT = "PHONE_AUDIO_PORT"
 
 
 class PhoneAudioClient:
-    """One persistent connection to the phone's guidance-audio port, reconnecting lazily.
+    """One persistent connection to the phone's guidance-audio port, reconnecting lazily."""
 
-    Deliberately mirrors this codebase's established rule for the Julia/Rust IPC clients: a
-    failure here degrades guidance, it never raises into the caller. TTSMixer's worker thread
-    already treats this the same way it treats a missing offline engine — log clearly, move on.
-    """
-
-    def __init__(self, host: str | None = None, port: int | None = None):
+    def __init__(self, host: str | None = None, port: int | None = None,
+                 shared_secret: str | None = None):
         import os
         self.host = host if host is not None else os.environ.get(ENV_HOST, DEFAULT_HOST).strip()
         if port is not None:
@@ -77,17 +77,14 @@ class PhoneAudioClient:
             except ValueError:
                 logger.warning(f"[PhoneAudio] {ENV_PORT} is not an integer; using {DEFAULT_PORT}.")
                 self.port = DEFAULT_PORT
+        if shared_secret is not None:
+            self.shared_secret = shared_secret
+        else:
+            env_secret = os.environ.get("PHONE_BRIDGE_SECRET") or os.environ.get("WIRELESS_SHARED_SECRET")
+            self.shared_secret = env_secret.strip() if env_secret and env_secret.strip() else None
         self._sock: "socket.socket | None" = None
-        # AUDIO-11. True only once the peer has been observed HOLDING a connection open. Reset by
-        # _close(), so it can never outlive the socket it describes.
         self._verified = False
         self._lock = threading.Lock()
-        # AUDIO-02. The single most common failure of this channel is that it silently never
-        # delivers anything — the phone app was never started, or `adb forward` was never run, and
-        # every send_clip() returns False into a caller whose contract is to swallow it. Nothing
-        # anywhere counted those. These three fields are what /api/audio/status and the dashboard's
-        # health strip read, so "the phone is not receiving guidance" becomes a visible state
-        # rather than something a caregiver infers from the user not reacting to warnings.
         self.clips_delivered = 0
         self.clips_failed = 0
         self.last_error: "str | None" = None
@@ -146,7 +143,8 @@ class PhoneAudioClient:
         previous = sock.gettimeout()
         try:
             sock.settimeout(PEER_HOLD_CHECK_S)
-            data = sock.recv(1)
+            peek_flags = getattr(socket, "MSG_PEEK", 0)
+            data = sock.recv(1, peek_flags)
         except socket.timeout:
             return True, "peer held the connection open"
         except OSError as e:
@@ -156,14 +154,40 @@ class PhoneAudioClient:
                 return False, ("peer closed the connection immediately - nothing is listening on "
                                "the phone (adb forward accepts locally before checking the "
                                "device end)")
-            # Off-protocol, but a peer that talks is unambiguously a live peer. Do not fail the
-            # link over a future version of the app growing an acknowledgement byte.
-            logger.warning(f"[PhoneAudio] Unexpected {len(data)} byte(s) from the phone on a "
-                           f"one-way channel; treating the link as up.")
-            return True, "peer sent unexpected data, so it is alive"
+            logger.warning(f"[PhoneAudio] Unexpected incoming bytes on a one-way channel; "
+                           f"treating the link as up.")
+            return True, "peer is alive"
         finally:
             try:
                 sock.settimeout(previous)
+            except OSError:
+                pass
+
+    @staticmethod
+    def _recv_exact(sock: socket.socket, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = sock.recv(n - len(buf))
+            if not chunk:
+                raise ConnectionError("peer closed connection during authentication")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _authenticate(self, sock: socket.socket) -> None:
+        """Client half of ConnectionAuthenticator.kt SHA-256(nonce || secret) challenge."""
+        assert self.shared_secret is not None
+        prev_timeout = sock.gettimeout()
+        sock.settimeout(AUTH_TIMEOUT_S)
+        try:
+            nonce_len = struct.unpack(">I", self._recv_exact(sock, 4))[0]
+            if nonce_len <= 0 or nonce_len > 1024:
+                raise ConnectionError(f"invalid auth nonce length {nonce_len}")
+            nonce = self._recv_exact(sock, nonce_len)
+            digest = hashlib.sha256(nonce + self.shared_secret.encode("utf-8")).digest()
+            sock.sendall(struct.pack(">I", len(digest)) + digest)
+        finally:
+            try:
+                sock.settimeout(prev_timeout)
             except OSError:
                 pass
 
@@ -182,13 +206,27 @@ class PhoneAudioClient:
             "last_error": self.last_error,
         }
 
+    def cancel_playback(self) -> bool:
+        """Send an immediate barge-in cancellation control frame if already connected."""
+        with self._lock:
+            if self._sock is None:
+                return False
+            try:
+                self._sock.sendall(struct.pack(">BI", FORMAT_CANCEL, 0))
+                return True
+            except OSError as e:
+                self.last_error = f"{type(e).__name__}: {e}"
+                self._close()
+                return False
+
     def send_clip(self, audio_bytes: bytes, fmt: int) -> bool:
-        """Sends one complete clip. Returns True if the write succeeded, False otherwise —
-        callers should treat False as "not delivered this time," not as a reason to stop trying
-        on the next utterance; a phone reconnecting mid-walk is an expected, not exceptional,
-        event (same posture PROTOCOL.md documents for the phone's own sensor-stream reconnects).
-        """
+        """Send one complete clip. Rejects unknown formats and clips exceeding MAX_CLIP_BYTES."""
+        if fmt == FORMAT_CANCEL:
+            return self.cancel_playback()
         if not audio_bytes:
+            return False
+        if len(audio_bytes) > MAX_CLIP_BYTES:
+            logger.warning(f"[PhoneAudio] Clip size {len(audio_bytes)} exceeds MAX_CLIP_BYTES ({MAX_CLIP_BYTES}); dropping.")
             return False
         if fmt not in (FORMAT_WAV, FORMAT_MP3):
             logger.warning(f"[PhoneAudio] Unknown format {fmt}; clip not sent.")
@@ -220,20 +258,19 @@ class PhoneAudioClient:
             return self._sock
         sock = socket.create_connection((self.host, self.port), timeout=CONNECT_TIMEOUT_S)
         sock.settimeout(SEND_TIMEOUT_S)
-        # AUDIO-11. Verify BEFORE publishing the socket, so a connection adb accepted on the
-        # phone's behalf never becomes self._sock, is never reported as connected, and never
-        # increments clips_delivered. This is the only place a connection is born, so probe() and
-        # send_clip() both get the check and neither pays for it twice: the 300ms is per
-        # connection, not per utterance. A reconnect mid-walk therefore delays one clip by 300ms,
-        # which is the right trade against silently resuming into a socket that goes nowhere.
-        held, why = self._verify_peer_held(sock)
-        if not held:
+        try:
+            if self.shared_secret:
+                self._authenticate(sock)
+            held, why = self._verify_peer_held(sock)
+            if not held:
+                raise ConnectionError(why)
+        except Exception as e:
             try:
                 sock.close()
             except OSError:
                 pass
             self._verified = False
-            raise ConnectionError(why)
+            raise ConnectionError(str(e)) from e
         self._verified = True
         self._sock = sock
         logger.info(f"[PhoneAudio] Connected to phone guidance-audio channel at "

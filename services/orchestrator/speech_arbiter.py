@@ -41,6 +41,7 @@ testable without a TTS engine or a phone.
 from __future__ import annotations
 
 import itertools
+import threading
 from dataclasses import dataclass, field
 
 # Utterance classes, most important first. Values are the arbitration order.
@@ -127,6 +128,7 @@ class Arbiter:
     """
 
     def __init__(self) -> None:
+        self._lock = threading.RLock()
         self._newest_by_kind: dict[int, int] = {}
         self.dropped_superseded = 0
         self.dropped_expired = 0
@@ -143,96 +145,64 @@ class Arbiter:
         Called once per assistance decision — NOT once per camera frame. The distinction is the
         whole safety of this mechanism: see `superseded`.
         """
-        if generation >= self.current_generation:
-            self.current_generation = generation
-            self.current_state_token = state_token
+        with self._lock:
+            if generation >= self.current_generation:
+                self.current_generation = generation
+                self.current_state_token = state_token
 
     def admit(self, event: SpeechEvent) -> None:
         """Record an event as the newest of its kind. Call when it is queued."""
-        prev = self._newest_by_kind.get(event.kind, 0)
-        if event.seq > prev:
-            self._newest_by_kind[event.kind] = event.seq
+        with self._lock:
+            prev = self._newest_by_kind.get(event.kind, 0)
+            if event.seq > prev:
+                self._newest_by_kind[event.kind] = event.seq
 
     def superseded(self, event: SpeechEvent) -> bool:
-        """Is this utterance still what the newest perception says about the world?
+        """Is this utterance still what the newest perception says about the world?"""
+        with self._lock:
+            if event.generation <= 0 or self.current_generation <= 0:
+                if event.kind == CRITICAL:
+                    return False
+                return self._newest_by_kind.get(event.kind, 0) > event.seq
 
-        SAFETY-02. The rule is a CONJUNCTION, and both halves are load-bearing:
-
-            a newer perception cycle exists   AND   it concluded something different
-
-        **Why not frame id alone.** `event.generation < current_generation` on its own makes the
-        system mute. The camera produces 25-30 frames a second and speech takes one to three, so
-        any utterance is dozens of cycles old before the voice reaches it. Discarding on that
-        would discard everything, including the only warning the user was ever going to get.
-
-        **Why not state alone.** Without the generation test, an utterance could never be
-        superseded by a *later* identical observation, and stale-but-matching text would keep its
-        claim on the queue forever.
-
-        Together they say the right thing: an observation stays valid for as long as the world
-        still looks like it did, however many frames have passed, and dies the moment the world
-        stops looking like that. Frames 100-102 all reporting "person ahead" leave the frame-100
-        utterance perfectly speakable; frame 103 reporting "path clear" kills it instantly.
-
-        **Critical hazards are NOT exempt.** They used to be, on the reasoning that two hazards
-        are two dangers. That was wrong in the direction that matters: it meant "obstacle ahead"
-        could still be spoken after newer perception had seen the obstacle gone. A hazard the
-        world no longer contains is not a warning, it is a false alarm, and false alarms are how a
-        user learns to ignore the real one. Two hazards seen in the SAME cycle still both stand —
-        they share a generation, so neither supersedes the other.
-        """
-        if event.generation <= 0 or self.current_generation <= 0:
-            # No provenance on one side or the other: fall back to the per-kind rule rather than
-            # guessing. Never discard something we cannot reason about.
-            if event.kind == CRITICAL:
-                return False
-            return self._newest_by_kind.get(event.kind, 0) > event.seq
-
-        newer_exists = self.current_generation > event.generation
-        world_changed = self.current_state_token != event.state_token
-        return newer_exists and world_changed
+            newer_exists = self.current_generation > event.generation
+            world_changed = self.current_state_token != event.state_token
+            return newer_exists and world_changed
 
     def should_speak(self, event: SpeechEvent, now: float) -> tuple[bool, str]:
-        """`(speak, reason)` — the check made immediately BEFORE playback, not at queue time.
-
-        Queue time is the wrong moment: everything that makes an utterance stale happens while it
-        waits.
-        """
-        if self.superseded(event):
-            self.dropped_superseded += 1
-            return False, "superseded by a newer observation of the same kind"
-        if event.expired(now):
-            self.dropped_expired += 1
-            return False, f"expired ({event.age(now):.2f}s old)"
-        return True, "current"
+        """`(speak, reason)` — the check made immediately BEFORE playback, not at queue time."""
+        with self._lock:
+            if self.superseded(event):
+                self.dropped_superseded += 1
+                return False, "superseded by a newer observation of the same kind"
+            if event.expired(now):
+                self.dropped_expired += 1
+                return False, f"expired ({event.age(now):.2f}s old)"
+            return True, "current"
 
     def drop_for(self, incoming: SpeechEvent, queued: list) -> tuple[list, list]:
-        """Split `queued` into `(keep, drop)` given `incoming` is about to be enqueued.
-
-        Two rules, in order:
-          * a new NAVIGATION observation supersedes any queued navigation observation — the
-            single-slot rule that stops a backlog forming;
-          * a CRITICAL hazard clears every queued non-critical item out of its way.
-        """
-        keep, drop = [], []
-        for item in queued:
-            if not isinstance(item, SpeechEvent):
-                keep.append(item)          # profile changes and other non-speech control items
-                continue
-            if incoming.kind == NAVIGATION and item.kind == NAVIGATION:
-                drop.append(item)
-            elif incoming.preempts and item.kind not in (CRITICAL, INTERACTION):
-                drop.append(item)
-            else:
-                keep.append(item)
-        if drop and incoming.preempts:
-            self.preemptions += 1
-        self.dropped_superseded += len(drop)
-        return keep, drop
+        """Split `queued` into `(keep, drop)` given `incoming` is about to be enqueued."""
+        with self._lock:
+            keep, drop = [], []
+            for item in queued:
+                if not isinstance(item, SpeechEvent):
+                    keep.append(item)
+                    continue
+                if incoming.kind == NAVIGATION and item.kind == NAVIGATION:
+                    drop.append(item)
+                elif incoming.preempts and item.kind not in (CRITICAL, INTERACTION):
+                    drop.append(item)
+                else:
+                    keep.append(item)
+            if drop and incoming.preempts:
+                self.preemptions += 1
+            self.dropped_superseded += len(drop)
+            return keep, drop
 
     def stats(self) -> dict:
-        return {
-            "dropped_superseded": self.dropped_superseded,
-            "dropped_expired": self.dropped_expired,
-            "preemptions": self.preemptions,
-        }
+        with self._lock:
+            return {
+                "dropped_superseded": self.dropped_superseded,
+                "dropped_expired": self.dropped_expired,
+                "preemptions": self.preemptions,
+            }

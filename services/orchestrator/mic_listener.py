@@ -28,8 +28,10 @@ from __future__ import annotations
 
 import argparse
 import os
+import queue
 import struct
 import sys
+import threading
 import time
 
 import requests
@@ -377,7 +379,7 @@ def _recognize_and_forward(recognizer, pcm: bytes, language: str):
 
 
 def listen_from_phone(language: str = "en-US"):
-    """Default path: subscribe to the phone's real mic audio over ZMQ."""
+    """Default path: subscribe to the phone's real mic audio over ZMQ with async ASR worker."""
     import zmq
     import speech_recognition as sr
 
@@ -393,6 +395,20 @@ def listen_from_phone(language: str = "en-US"):
 
     segmenter = UtteranceSegmenter()
     recognizer = sr.Recognizer()
+    asr_queue: "queue.Queue[bytes | None]" = queue.Queue(maxsize=6)
+
+    def _asr_worker():
+        while True:
+            utt = asr_queue.get()
+            if utt is None:
+                break
+            try:
+                print("[MIC] Processing speech...")
+                _recognize_and_forward(recognizer, utt, language)
+            except Exception as exc:
+                print(f"[MIC] ASR worker error: {type(exc).__name__}: {exc}")
+
+    threading.Thread(target=_asr_worker, name="mic-asr-worker", daemon=True).start()
 
     while True:
         try:
@@ -409,22 +425,48 @@ def listen_from_phone(language: str = "en-US"):
             print(f"[MIC] Framing error, dropping packet: {e}")
             continue
         if ptype != PhoneBridgeSource.TYPE_AUDIO:
-            continue  # this socket only asked for "audio", but be defensive about mixed traffic
+            continue
 
         utterance = segmenter.push(pcm)
         if utterance is not None:
-            print("[MIC] Processing speech...")
-            _recognize_and_forward(recognizer, utterance, language)
+            try:
+                asr_queue.put_nowait(utterance)
+            except queue.Full:
+                try:
+                    asr_queue.get_nowait()
+                    asr_queue.put_nowait(utterance)
+                except Exception:
+                    pass
 
 
-def listen_from_local_mic():
-    """--local-mic: the original behaviour, for development without a connected phone."""
+def _listen_local_via_sounddevice(recognizer, segmenter: UtteranceSegmenter, language: str):
+    import sounddevice as sd
+    import numpy as np
+
+    print("[MIC] Using sounddevice local microphone stream (16kHz mono)...")
+    with sd.InputStream(samplerate=SAMPLE_RATE_HZ, channels=1, dtype="int16", blocksize=320) as stream:
+        while True:
+            indata, _overflowed = stream.read(320)
+            pcm = np.asarray(indata, dtype=np.int16).tobytes()
+            utt = segmenter.push(pcm)
+            if utt is not None:
+                print("[MIC] Processing speech...")
+                _recognize_and_forward(recognizer, utt, language)
+
+
+def listen_from_local_mic(language: str = "en-US"):
+    """--local-mic: use this machine's microphone, routed through WakeGate & assistant floor."""
     import speech_recognition as sr
 
     if not DASHBOARD_API_KEY:
         print("[MIC] WARNING: DASHBOARD_API_KEY is not set — /api/voice_query will 401.")
     r = sr.Recognizer()
-    mic = sr.Microphone()
+    try:
+        mic = sr.Microphone()
+    except (OSError, AttributeError):
+        _listen_local_via_sounddevice(r, UtteranceSegmenter(), language)
+        return
+
     print("[MIC] Adjusting for ambient noise... Please wait.")
     with mic as source:
         r.adjust_for_ambient_noise(source, duration=2)
@@ -435,22 +477,10 @@ def listen_from_local_mic():
                 print("\n[MIC] Listening...")
                 audio = r.listen(source, timeout=5, phrase_time_limit=10)
                 print("[MIC] Processing speech...")
-                text = r.recognize_google(audio)
-                print(f"[MIC] You said: '{text}'")
-                response = requests.post(
-                    VOICE_QUERY_URL, json={"query": text},
-                    headers={"Authorization": f"Bearer {DASHBOARD_API_KEY}"}, timeout=5,
-                )
-                if response.status_code == 200:
-                    print(f"[MIC] AI Response: {response.json().get('response')}")
-                else:
-                    print(f"[MIC] Backend error: {response.status_code}")
+                pcm = audio.get_raw_data(convert_rate=SAMPLE_RATE_HZ, convert_width=SAMPLE_WIDTH_BYTES)
+                _recognize_and_forward(r, pcm, language)
             except sr.WaitTimeoutError:
                 pass
-            except sr.UnknownValueError:
-                print("[MIC] Could not understand audio.")
-            except sr.RequestError as e:
-                print(f"[MIC] Could not request results; {e}")
             except Exception as e:
                 print(f"[MIC] Unexpected error: {e}")
 
@@ -464,6 +494,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if args.local_mic:
-        listen_from_local_mic()
+        listen_from_local_mic(language=args.language)
     else:
         listen_from_phone(language=args.language)

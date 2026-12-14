@@ -1,12 +1,11 @@
 import os
+import shutil
+import subprocess
+import sys
 from env_config import env_bool, env_float, env_int   # CFG-01
 import io
 import math
 import queue
-# HAZARD-02 needs a wall clock to stamp queue entries. audio.py had no module-level `time`
-# import — the second time this session that a new feature reached for `time` in a module
-# that only imported it inside functions, and the second time it surfaced as a runtime
-# NameError rather than anything static. Worth the one line here.
 import time
 import tempfile
 import threading
@@ -16,11 +15,21 @@ import scipy.fft
 import librosa
 import warnings
 warnings.filterwarnings("ignore", message="n_fft=.* is too large for input signal")
+warnings.filterwarnings("ignore", message="Couldn't find ffmpeg or avconv", category=RuntimeWarning)
 from pydub import AudioSegment
 from pydub.playback import play as pydub_play
-import pyttsx3
+try:
+    import sounddevice as sd
+    HAS_SOUNDDEVICE = True
+except Exception:
+    sd = None
+    HAS_SOUNDDEVICE = False
+try:
+    import pyttsx3
+except Exception:
+    pyttsx3 = None
 from gtts import gTTS
-from phone_audio_client import PhoneAudioClient, FORMAT_WAV, FORMAT_MP3
+from phone_audio_client import PhoneAudioClient, FORMAT_WAV, FORMAT_MP3, FORMAT_CANCEL
 
 # S5: `from transformers import pipeline` was a bare top-level import. transformers is a heavy
 # optional dependency (and pulls a torch backend for most pipelines), so on a lean edge install
@@ -333,9 +342,12 @@ class AudioProcessor:
         Replaced slow librosa.pyin with a fast Zero-Crossing Rate (ZCR) variance check
         suitable for real-time 30FPS streaming.
         """
-        if len(audio_buffer) == 0:
+        if len(audio_buffer) < 256:
             return False
-            
+        rms = float(np.sqrt(np.mean(audio_buffer.astype(np.float32) ** 2)))
+        if rms < 0.02:
+            return False
+
         # Fast ZCR calculation
         zcr = librosa.feature.zero_crossing_rate(audio_buffer)[0]
         if len(zcr) < 5:
@@ -344,10 +356,8 @@ class AudioProcessor:
         # Variance in ZCR acts as a fast proxy for vocal tremor/jitter
         zcr_variance = np.var(zcr)
         
-        # If variance is extremely high, it indicates vocal tremor/panic
-        # 0.005 is a heuristic threshold that replaces the old pyin threshold
         if zcr_variance > (self.jitter_threshold * 0.1): 
-            print(f"[AUDIO PANIC] CRITICAL: Bio-Vocal Tremor Detected! ZCR Var: {zcr_variance:.4f}. Triggering Rust Guardian Angel Protocol!")
+            print(f"[AUDIO PANIC] CRITICAL: Bio-Vocal Tremor Detected! ZCR Var: {zcr_variance:.4f}. Triggering Guardian Angel Protocol!")
             return True
             
         return False
@@ -725,23 +735,73 @@ SPEECH_MAX_QUEUE_AGE_S = env_float("SPEECH_MAX_QUEUE_AGE_S", 2.0)
 SPEECH_PREEMPT_URGENCY = env_int("SPEECH_PREEMPT_URGENCY", 4)
 
 
+class _MacSayEngine:
+    """Offline macOS speech engine backed by `/usr/bin/say` (no pyobjc/ffmpeg dependency)."""
+
+    def __init__(self, rate: int = 150):
+        self._rate = rate
+        self._volume = 0.7
+        self._voice = None
+        self._queued: list[tuple[str, str]] = []
+        self._voices = [
+            type("V", (), {"id": "Samantha", "name": "Apple Samantha (Female)", "gender": "female"})(),
+            type("V", (), {"id": "Daniel", "name": "Apple Daniel (Male)", "gender": "male"})(),
+            type("V", (), {"id": "Alex", "name": "Apple Alex (Male)", "gender": "male"})(),
+        ]
+
+    def setProperty(self, prop: str, val):
+        if prop == "rate":
+            self._rate = int(val)
+        elif prop == "volume":
+            self._volume = max(0.0, min(1.0, float(val)))
+        elif prop == "voice":
+            self._voice = str(val)
+        elif prop == "pitch":
+            raise KeyError("unknown property pitch")
+
+    def getProperty(self, prop: str):
+        if prop == "voices":
+            return self._voices
+        if prop == "rate":
+            return self._rate
+        if prop == "volume":
+            return self._volume
+        if prop == "voice":
+            return self._voice
+        raise KeyError(f"unknown property {prop}")
+
+    def save_to_file(self, text: str, filename: str):
+        self._queued.append((str(text), str(filename)))
+
+    def runAndWait(self):
+        pending, self._queued = self._queued, []
+        for text, out_path in pending:
+            cmd = ["say", "-r", str(self._rate), "-o", out_path, "--data-format=LEI16@22050"]
+            if self._voice:
+                cmd.extend(["-v", self._voice])
+            cmd.append(text)
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+
+
 class TTSMixer:
     def __init__(self):
-        # Fallback offline engine
-        try:
-            self.offline_engine = pyttsx3.init()
-            # UX-01: 200 wpm is pyttsx3's default and is too fast to parse reliably as a
-            # navigation instruction, especially for a non-native-English listener or one
-            # simultaneously processing traffic noise. Reported directly by the user: "the voice
-            # is too fast and we can't recognise". 150 wpm is the usual accessibility guidance
-            # for synthesised speech that carries actionable content. SPEECH_RATE_WPM overrides;
-            # dynamic_emotional_prosody still scales UP from this base for urgent messages, so
-            # lowering the base does not slow down an emergency warning proportionally.
-            self.offline_engine.setProperty('rate', SPEECH_RATE_WPM)
-            self._diagnose_audio_output()
-        except Exception as e:
-            print(f"[TTS INIT ERROR] Offline TTS (pyttsx3) failed to load on this Python version: {e}")
-            self.offline_engine = None
+        self._queue_lock = threading.RLock()
+        self._active_playback_proc = None
+        # Fallback offline engine (pyttsx3 on Windows/Linux, native `say` fallback on macOS)
+        self.offline_engine = None
+        if pyttsx3 is not None:
+            try:
+                eng = pyttsx3.init()
+                eng.setProperty('rate', SPEECH_RATE_WPM)
+                voices = eng.getProperty('voices') or []
+                if voices:
+                    self.offline_engine = eng
+                    self._diagnose_audio_output()
+            except Exception as e:
+                print(f"[TTS INIT ERROR] Offline TTS (pyttsx3) failed to load: {e}")
+        if self.offline_engine is None and sys.platform == "darwin" and shutil.which("say"):
+            self.offline_engine = _MacSayEngine(rate=SPEECH_RATE_WPM)
+            print("[TTS] Using native macOS `say` WAV offline speech engine.")
 
         # BUG-79 fix: this used to be the tail end of _diagnose_audio_output() below, which has
         # two early `return`s (no voices installed; Linux with no aplay/paplay) for exactly the
@@ -1077,18 +1137,7 @@ class TTSMixer:
                                               "phone link before relying on guidance.")
                             if (self.audio_output_target in ("laptop", "both")
                                     or (self.audio_output_target == "phone" and phone_failed)):
-                                # AUDIO-06: guarded so the two outputs are genuinely independent.
-                                # pydub_play needs simpleaudio or a command-line player on PATH;
-                                # without one it raises. The phone send happens first today, so it
-                                # already survives -- this makes that survival a property of the
-                                # code rather than of the statement order, which a later edit
-                                # could silently reverse.
-                                try:
-                                    pydub_play(panned_segment)
-                                except Exception as pe:
-                                    print(f"[TTS] Laptop playback failed ({type(pe).__name__}: "
-                                          f"{pe}); install ffmpeg or simpleaudio. Phone output is "
-                                          f"unaffected.")
+                                self._play_segment_locally(panned_segment)
                         finally:
                             if tmp_path and os.path.exists(tmp_path):
                                 os.remove(tmp_path)
@@ -1097,7 +1146,17 @@ class TTSMixer:
                 else:
                     print(f"[TTS - ONLINE {lang}] {text}")
                     try:
-                        tts = gTTS(text=text, lang=lang)
+                        # Handle gTTS unsupported ISO fallback gracefully (e.g. 'or' Odia -> 'hi')
+                        gtts_lang = lang
+                        try:
+                            from gtts.lang import tts_langs
+                            supported = tts_langs()
+                            if gtts_lang not in supported:
+                                gtts_lang = "hi" if "hi" in supported else "en"
+                        except Exception:
+                            if gtts_lang == "or":
+                                gtts_lang = "hi"
+                        tts = gTTS(text=text, lang=gtts_lang)
                         fp = tempfile.TemporaryFile()
                         tts.write_to_fp(fp)
                         fp.seek(0)
@@ -1109,10 +1168,6 @@ class TTSMixer:
                             samples = samples.reshape((-1, 2))
                         else:
                             samples = samples.astype(np.float32)
-                        # Feature-request addition: HRTF-first, same fallback rule as the offline
-                        # branch above — see apply_hrtf_spatialization's docstring for why this
-                        # is a genuine upgrade (front/back and elevation, not just left/right)
-                        # rather than a refinement of apply_spatial_panning.
                         panned = self.apply_hrtf_spatialization(samples, azimuth, sample_rate=segment.frame_rate)
                         if panned is None:
                             panned = self.apply_spatial_panning(samples, azimuth, segment.frame_rate)
@@ -1120,114 +1175,138 @@ class TTSMixer:
                             panned.astype(np.int16).tobytes(),
                             frame_rate=segment.frame_rate, sample_width=2, channels=2,
                         )
-                        # BUG-80 fix: playing the rendered segment locally is what was missing
-                        # entirely; everything above it was already computed correctly, which is
-                        # exactly why it was easy to miss. Feature-request addition: also (or
-                        # instead) sends the same rendered clip to the phone, per
-                        # audio_output_target — one render, routed to wherever it needs to go,
-                        # rather than two independent gTTS calls that could drift apart.
-                        # AUDIO-05: WAV, not MP3, even on this branch. export(format="mp3")
-                        # shells out to ffmpeg/avconv, which pydub warns about at import time and
-                        # which is NOT present on this machine (verified: pydub's "Couldn't find
-                        # ffmpeg or avconv" RuntimeWarning fires on every import here). That export
-                        # raises, the `except Exception` below swallows it into one log line, and
-                        # the phone receives nothing -- so on any host without ffmpeg the entire
-                        # non-English routine-guidance path was silent on the phone for a reason
-                        # that had nothing to do with the phone. WAV is written by pydub itself
-                        # with no external binary, MediaPlayer decodes it natively
-                        # (GuidanceAudioPlayer already accepts FORMAT_WAV), and a few hundred KB
-                        # over USB or LAN is not a constraint worth an ffmpeg dependency.
+                        phone_failed = False
                         if self.audio_output_target in ("phone", "both"):
                             out_buf = io.BytesIO()
                             panned_segment.export(out_buf, format="wav")
                             if not self.phone_audio_client.send_clip(out_buf.getvalue(), FORMAT_WAV):
+                                phone_failed = True
                                 print("[TTS] Phone audio channel unavailable for this utterance.")
-                        if self.audio_output_target in ("laptop", "both"):
-                            # pydub_play needs simpleaudio or a command-line player (ffplay/
-                            # avplay/aplay) on PATH — the same class of dependency
-                            # _diagnose_audio_output() already checks for the offline path — so a
-                            # missing player is logged here the same way rather than silently
-                            # swallowed into looking identical to a successful, silent-because-
-                            # nothing-was-wrong playback.
-                            # AUDIO-06: caught, so it cannot abort the enclosing try after the
-                            # phone clip was already delivered successfully.
-                            try:
-                                pydub_play(panned_segment)
-                            except Exception as pe:
-                                print(f"[TTS] Laptop playback failed ({type(pe).__name__}: {pe}); "
-                                      f"phone output is unaffected.")
+                        if (self.audio_output_target in ("laptop", "both")
+                                or (self.audio_output_target == "phone" and phone_failed)):
+                            self._play_segment_locally(panned_segment)
                     except Exception as e:
                         print(f"[TTS Worker Error - online/{lang}] {e}")
             except Exception as e:  # never let the pump die
                 print(f"[TTS Worker Fatal] {e}")
 
-    def _arbitrate(self, incoming) -> int:
-        """SAFETY-01. Drop everything `incoming` supersedes, before it is queued.
+    def _get_lock(self):
+        lock = getattr(self, "_queue_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._queue_lock = lock
+        return lock
 
-        Drains and requeues rather than reaching into the deque, for the same reason
-        `_drop_queued_below` does: it stays correct against a plain `queue.Queue` and cannot
-        deadlock with the worker, because every `get_nowait` is matched by a non-blocking put of
-        the items being kept.
-
-        Returns how many were discarded.
-        """
-        queued = []
-        while True:
+    def _play_segment_locally(self, segment: AudioSegment) -> None:
+        """Play WAV AudioSegment via sounddevice, native player (afplay/aplay), or pydub_play."""
+        if HAS_SOUNDDEVICE and sd is not None:
             try:
-                queued.append(self._speech_queue.get_nowait())
-            except queue.Empty:
-                break
-
-        # The arbiter reasons about SpeechEvents; the queue holds tuples. Unwrap for the decision
-        # and requeue the original tuples, so nothing else in this file has to change shape.
-        events = [(item, item[5] if isinstance(item, tuple) and len(item) >= 6 else item)
-                  for item in queued]
-        keep_events, drop_events = self._arbiter.drop_for(incoming, [e for _i, e in events])
-        dropped = 0
-        for item, ev in events:
-            if ev in drop_events:
-                dropped += 1
-                label = ev.describe() if hasattr(ev, "describe") else str(item)[:40]
-                print(f"[TTS] Superseded before playback: {label}")
-                continue
-            try:
-                self._speech_queue.put_nowait(item)
-            except queue.Full:
+                samples = np.array(segment.get_array_of_samples(), dtype=np.int16)
+                if segment.channels > 1:
+                    samples = samples.reshape((-1, segment.channels))
+                sd.play(samples, samplerate=segment.frame_rate, blocking=True)
+                return
+            except Exception:
                 pass
-        return dropped
+        player_bin = None
+        if sys.platform == "darwin" and shutil.which("afplay"):
+            player_bin = "afplay"
+        elif shutil.which("aplay"):
+            player_bin = "aplay"
+        elif shutil.which("paplay"):
+            player_bin = "paplay"
+        if player_bin is not None:
+            tmp_wav = None
+            try:
+                fd, tmp_wav = tempfile.mkstemp(suffix=".wav")
+                os.close(fd)
+                segment.export(tmp_wav, format="wav")
+                proc = subprocess.Popen([player_bin, tmp_wav], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self._active_playback_proc = proc
+                proc.wait(timeout=15)
+                return
+            except Exception as pe:
+                print(f"[TTS] Local player {player_bin} failed ({type(pe).__name__}: {pe}).")
+            finally:
+                self._active_playback_proc = None
+                if tmp_wav and os.path.exists(tmp_wav):
+                    try:
+                        os.remove(tmp_wav)
+                    except OSError:
+                        pass
+        try:
+            pydub_play(segment)
+        except Exception as pe:
+            print(f"[TTS] Laptop playback failed ({type(pe).__name__}: {pe}); install sounddevice or ffmpeg.")
+
+    def _stop_active_playback(self) -> None:
+        if HAS_SOUNDDEVICE and sd is not None:
+            try:
+                sd.stop()
+            except Exception:
+                pass
+        proc = getattr(self, "_active_playback_proc", None)
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    def _arbitrate(self, incoming) -> int:
+        """SAFETY-01. Thread-safe queue arbitration preserving INTERACTION & CRITICAL items."""
+        with self._get_lock():
+            queued = []
+            while True:
+                try:
+                    queued.append(self._speech_queue.get_nowait())
+                except queue.Empty:
+                    break
+
+            events = [(item, item[5] if isinstance(item, tuple) and len(item) >= 6 else item)
+                      for item in queued]
+            _keep_events, drop_events = self._arbiter.drop_for(incoming, [e for _i, e in events])
+            dropped = 0
+            for item, ev in events:
+                if ev in drop_events:
+                    dropped += 1
+                    label = ev.describe() if hasattr(ev, "describe") else str(item)[:40]
+                    print(f"[TTS] Superseded before playback: {label}")
+                    continue
+                try:
+                    self._speech_queue.put_nowait(item)
+                except queue.Full:
+                    pass
+            return dropped
 
     def _drop_queued_below(self, urgency: int) -> int:
-        """Discard queued utterances less urgent than `urgency`. Returns how many went.
-
-        Drains and re-queues rather than reaching into the deque, so this stays correct against a
-        plain `queue.Queue` and cannot deadlock with the worker: every `get_nowait` is matched by
-        a `put_nowait` of the items being kept, and both are non-blocking.
-
-        Profile-change dicts are ALWAYS kept — they are not speech, and dropping one would leave
-        the engine's rate or voice permanently out of sync with what the user asked for.
-        """
-        kept, dropped = [], 0
-        while True:
-            try:
-                item = self._speech_queue.get_nowait()
-            except queue.Empty:
-                break
-            if isinstance(item, dict):
+        """Discard queued utterances less urgent than `urgency`, preserving INTERACTION & dicts."""
+        with self._get_lock():
+            kept, dropped = [], 0
+            while True:
+                try:
+                    item = self._speech_queue.get_nowait()
+                except queue.Empty:
+                    break
+                if isinstance(item, dict):
+                    kept.append(item)
+                    continue
+                ev = item[5] if isinstance(item, tuple) and len(item) >= 6 else None
+                if ev is not None and getattr(ev, "kind", None) == speech_arbiter.INTERACTION:
+                    kept.append(item)
+                    continue
+                if len(item) >= 2 and isinstance(item[1], int) and item[1] < urgency:
+                    dropped += 1
+                    continue
                 kept.append(item)
-                continue
-            if len(item) >= 2 and isinstance(item[1], int) and item[1] < urgency:
-                dropped += 1
-                continue
-            kept.append(item)
-        for item in kept:
-            try:
-                self._speech_queue.put_nowait(item)
-            except queue.Full:
-                break
-        if dropped:
-            print(f"[TTS] Preempted by urgency {urgency}: dropped {dropped} lower-priority "
-                  f"utterance(s) describing older frames.")
-        return dropped
+            for item in kept:
+                try:
+                    self._speech_queue.put_nowait(item)
+                except queue.Full:
+                    break
+            if dropped:
+                print(f"[TTS] Preempted by urgency {urgency}: dropped {dropped} lower-priority "
+                      f"utterance(s) describing older frames.")
+            return dropped
 
     def play_spatial_audio(self, text: str, urgency: int = 5, lang: str = "en",
                            azimuth: float = 0.0, frame_id: "int | None" = None,
@@ -1235,31 +1314,10 @@ class TTSMixer:
                            kind: "int | None" = None,
                            generation: int = 0,
                            state_token: "str | None" = None) -> bool:
-        """BUG-9 fix: this method was called from seven places in main.py (every SOS dispatch,
-        every caregiver override, every voice query, and the Rust local-SOS fallback) but was
-        never defined. Each call raised AttributeError, which meant
-        POST /api/emergency_dispatch died *before* reaching the Twilio block — the SOS SMS was
-        never sent. Speaking is now queued on the worker thread and never raises to the caller.
-
-        BUG-80 fix: added `lang`/`azimuth`, now threaded through to _speech_worker, so a
-        non-English request actually gets rendered and played by the worker instead of only
-        being reachable through generate_speech()'s own (now-removed) duplicate, dead-end
-        playback logic. Defaults keep every existing English-only call site unchanged.
-
-        Returns True if the utterance was queued, False if the queue was saturated.
-        """
+        """Enqueue spatial speech with barge-in preemption and thread-safe arbitration."""
         if not text:
             return False
 
-        # HAZARD-02: a warning at preempt urgency clears everything queued below it. The
-        # discarded items describe older frames, so this is not "losing" guidance — it is
-        # refusing to narrate the past ahead of the present.
-        if urgency >= SPEECH_PREEMPT_URGENCY:
-            self._drop_queued_below(urgency)
-
-        # SAFETY-01: build the event and let the arbiter clear what this supersedes BEFORE it is
-        # queued. A newer navigation observation drops the older one outright rather than queueing
-        # behind it, so a backlog of descriptions can never form in front of a hazard.
         _now = time.time()
         _kind = kind if kind is not None else (
             speech_arbiter.CRITICAL if urgency >= speech_arbiter.CRITICAL_URGENCY
@@ -1269,25 +1327,61 @@ class TTSMixer:
             capture_ts=capture_ts, generated_ts=_now, queued_ts=_now,
             lang=lang, azimuth=azimuth,
             generation=generation, state_token=state_token)
-        self._arbitrate(_event)
-        self._arbiter.admit(_event)
 
-        try:
-            self._speech_queue.put_nowait((text, urgency, lang, azimuth, _now, _event))
-            print(f"[TTS - QUEUED (Urgency: {urgency}, Lang: {lang})] {text}")
-            return True
-        except queue.Full:
-            # Emergency speech must never be silently dropped behind routine chatter.
-            if urgency >= 5:
-                try:
-                    dropped = self._speech_queue.get_nowait()
-                    print(f"[TTS] Queue saturated — evicted '{dropped[0][:40]}' for urgent message.")
-                    self._speech_queue.put_nowait((text, urgency, lang, azimuth, _now, _event))
-                    return True
-                except Exception:
-                    pass
-            print(f"[TTS] Queue full — dropped routine message: {text[:60]}")
-            return False
+        with self._get_lock():
+            if urgency >= SPEECH_PREEMPT_URGENCY:
+                self._stop_active_playback()
+                client = getattr(self, "phone_audio_client", None)
+                if client is not None and hasattr(client, "cancel_playback"):
+                    try:
+                        client.cancel_playback()
+                    except Exception:
+                        pass
+                self._drop_queued_below(urgency)
+
+            self._arbitrate(_event)
+            self._arbiter.admit(_event)
+
+            # Place incoming CRITICAL items ahead of surviving lower-priority INTERACTION items
+            held_lower = []
+            if urgency >= SPEECH_PREEMPT_URGENCY:
+                kept_head = []
+                while True:
+                    try:
+                        q_item = self._speech_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    ev = q_item[5] if isinstance(q_item, tuple) and len(q_item) >= 6 else None
+                    if ev is not None and getattr(ev, "kind", None) == speech_arbiter.INTERACTION:
+                        held_lower.append(q_item)
+                    else:
+                        kept_head.append(q_item)
+                for h_item in kept_head:
+                    try:
+                        self._speech_queue.put_nowait(h_item)
+                    except queue.Full:
+                        break
+
+            try:
+                self._speech_queue.put_nowait((text, urgency, lang, azimuth, _now, _event))
+                for h_item in held_lower:
+                    try:
+                        self._speech_queue.put_nowait(h_item)
+                    except queue.Full:
+                        break
+                print(f"[TTS - QUEUED (Urgency: {urgency}, Lang: {lang})] {text}")
+                return True
+            except queue.Full:
+                if urgency >= 5:
+                    try:
+                        dropped = self._speech_queue.get_nowait()
+                        print(f"[TTS] Queue saturated — evicted '{dropped[0][:40]}' for urgent message.")
+                        self._speech_queue.put_nowait((text, urgency, lang, azimuth, _now, _event))
+                        return True
+                    except Exception:
+                        pass
+                print(f"[TTS] Queue full — dropped routine message: {text[:60]}")
+                return False
 
     # Feature 76: Multilingual Indic TTS
     # gTTS covers these natively; the map exists so a caller can pass a language *name* or an
@@ -1760,7 +1854,7 @@ class TTSMixer:
             
             # Export back to bytes
             out_f = io.BytesIO()
-            mixed.export(out_f, format="mp3")
+            mixed.export(out_f, format="wav")
             return out_f.getvalue()
         except Exception as e:
             # Fallback

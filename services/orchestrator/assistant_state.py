@@ -151,6 +151,7 @@ class AssistantStateMachine:
         # PART 4: navigation does NOT start by itself. Kept as a constructor flag rather than a
         # constant so the old behaviour is one argument away for anyone who needs it back.
         self._auto_navigate = auto_navigate
+        self._startup_timed_out = False
         self.navigation_running = False
         # Instrumentation.
         self.transitions: list[tuple[float, str, str, str]] = []
@@ -173,10 +174,13 @@ class AssistantStateMachine:
     def holds_floor(self) -> bool:
         """The assistant has asked something and is waiting for the user.
 
-        THIS is what `mic_listener` needs: while it is true, an utterance with no wake phrase is
-        still addressed to the assistant and must be dispatched rather than discarded.
+        Once STARTUP_LISTENING times out without engagement, release the floor so unrelated room
+        chatter requires a wake word again until wake()/intro_spoken() re-opens it.
         """
-        return self.state in _FLOOR_STATES
+        st = self.state
+        if st == STARTUP_LISTENING and self._startup_timed_out:
+            return False
+        return st in _FLOOR_STATES
 
     @property
     def suppress_routine_speech(self) -> bool:
@@ -209,6 +213,8 @@ class AssistantStateMachine:
         return new_state
 
     def _open_floor(self, new_state: str, reason: str, timeout: float | None = None) -> str:
+        if new_state == STARTUP_LISTENING:
+            self._startup_timed_out = False
         self._asked_at = self._clock()
         self._floor_timeout = timeout if timeout is not None else FLOOR_TIMEOUT_S
         return self._to(new_state, reason)
@@ -219,10 +225,8 @@ class AssistantStateMachine:
         if (self._clock() - self._asked_at) <= self._floor_timeout:
             return
         self._asked_at = 0.0
-        # A lapsed conversation returns to navigation only if navigation was actually started.
-        # Timing out of the STARTUP menu must NOT silently begin navigating: the user never asked
-        # for it, and starting to narrate hazards at someone who has not engaged is exactly the
-        # behaviour PART 4 exists to remove.
+        if self._state == STARTUP_LISTENING:
+            self._startup_timed_out = True
         target = NAVIGATION_ACTIVE if self.navigation_running else STARTUP_LISTENING
         self._to(target, "floor_timeout")
 
