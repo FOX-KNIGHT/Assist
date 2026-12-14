@@ -81,8 +81,9 @@ def _load_receiver():
         pass
 
     here = os.path.dirname(os.path.abspath(__file__))
-    repo_root = os.path.dirname(os.path.dirname(here))          # .../Brand_New_Day/..
+    repo_root = os.path.dirname(os.path.dirname(os.path.dirname(here)))
     candidates += [
+        os.path.join(repo_root, "apps", "sensor_bridge"),
         os.path.join(repo_root, "blind app"),
         os.path.join(repo_root, "blind_app"),
         os.path.join(repo_root, "blind_sensor_bridge"),
