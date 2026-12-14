@@ -58,10 +58,10 @@ export function MemoryCard({
       <div className="rule" />
 
       <div className="readouts">
-        <Readout label="Episodic logs" value="2,419" tone="dim" />
+        <Readout label="Episodic logs" value="—" tone="dim" />
         <Readout label="Cull threshold" value="7 days" tone="dim" />
         <p className="empty readout--wide">
-          Configured values — no endpoint reports either at runtime.
+          No runtime log count endpoint exposed yet; 7-day retention limit active.
         </p>
       </div>
     </Card>

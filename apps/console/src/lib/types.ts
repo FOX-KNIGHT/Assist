@@ -53,6 +53,12 @@ export interface Telemetry {
   lastLabel: string | null;
   /** Wall-clock ms of the most recent telemetry message, or null. */
   updatedAt: number | null;
+  /** Normalized posture/activity label (`walking` | `stopping` | `standing` | `sitting` | `unknown`). */
+  motionState: string | null;
+  /** Pipeline fault detail if the vision frame handler degraded. */
+  pipelineFault: string | null;
+  /** Number of tracked spatial objects in current snapshot, if present. */
+  spatialObjects: number | null;
 }
 
 export const EMPTY_TELEMETRY: Telemetry = {
@@ -70,6 +76,9 @@ export const EMPTY_TELEMETRY: Telemetry = {
   frameHeight: null,
   lastLabel: null,
   updatedAt: null,
+  motionState: null,
+  pipelineFault: null,
+  spatialObjects: null,
 };
 
 export interface FaceMatch {

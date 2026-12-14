@@ -2,6 +2,7 @@ import { fmtFixed, NO_VALUE } from '../lib/format';
 import { CAREGIVER_ACTIONS } from '../lib/caregiverActions';
 import type { DebriefData, Telemetry } from '../lib/types';
 import { DebriefLists } from './DebriefLists';
+import { useEscapeKey, useFocusTrap } from '../hooks/useDialogA11y';
 import { Icon } from './Icon';
 import { Card } from './primitives';
 
@@ -28,9 +29,13 @@ export function CaregiverControls({
   onAction,
   onClose,
 }: CaregiverControlsProps) {
+  const containerRef = useFocusTrap<HTMLDivElement>(true);
+  useEscapeKey(onClose);
+
   return (
     <div
       className="caregiver"
+      ref={containerRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="caregiver-title"
@@ -86,13 +91,16 @@ export function CaregiverControls({
                 </span>
               </div>
               <div className="kv">
-                <span className="label">Location</span>
-                <span className="kv__v">{NO_VALUE}</span>
+                <span className="label">Posture / motion</span>
+                <span className="kv__v">{telemetry.motionState ?? NO_VALUE}</span>
+              </div>
+              <div className="kv">
+                <span className="label">Spatial targets</span>
+                <span className="kv__v">
+                  {telemetry.spatialObjects === null ? NO_VALUE : String(telemetry.spatialObjects)}
+                </span>
               </div>
             </div>
-            <p className="empty">
-              Location is not reported by this build&apos;s telemetry.
-            </p>
           </Card>
 
           <Card title="Overrides">

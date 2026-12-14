@@ -305,3 +305,42 @@ describe('numberOr', () => {
     expect(numberOr(0, 42)).toBe(0);
   });
 });
+
+describe('Phase 4 clinical matrix telemetry upgrades', () => {
+  it('normalizes string and nested motion_state payloads uniformly', () => {
+    const s1 = feed(initialLiveState(), telemetryMessage({ motion_state: 'walking' }));
+    expect(s1.telemetry.motionState).toBe('walking');
+    const s2 = feed(s1, telemetryMessage({ motion_state: { state: 'stopping' } }));
+    expect(s2.telemetry.motionState).toBe('stopping');
+  });
+
+  it('escalates pipeline faults to assertive critical alert without wiping prior vitals', () => {
+    let s = feed(initialLiveState(), telemetryMessage({ fps: 28, battery: 91 }));
+    s = feed(s, telemetryMessage({ pipeline_fault: true, detail: 'OOM' }));
+    expect(s.telemetry.fps).toBe(28);
+    expect(s.telemetry.pipelineFault).toBe('OOM');
+    expect(s.criticalAlert?.severity).toBe('critical');
+  });
+
+  it('dispatches binary JPEG frame URLs instead of choking on JSON.parse', () => {
+    const events: TelemetryEvent[] = [];
+    const socket = fakeSocket();
+    const createObj = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame-1');
+    const revokeObj = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    const client = startTelemetryClient({
+      createSocket: () => socket,
+      onEvent: (e) => events.push(e),
+      onRejected: () => {},
+    });
+
+    const blob = new Blob([new Uint8Array([0xff, 0xd8])], { type: 'image/jpeg' });
+    socket.onmessage?.({ data: blob });
+
+    expect(events.some((e) => e.kind === 'frame' && e.url === 'blob:frame-1')).toBe(true);
+    client.stop();
+    expect(revokeObj).toHaveBeenCalledWith('blob:frame-1');
+    createObj.mockRestore();
+    revokeObj.mockRestore();
+  });
+});
