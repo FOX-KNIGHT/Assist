@@ -14,7 +14,8 @@ REM something goes wrong) but their output goes to the log file, not the window 
 REM the dashboard is the intended place to read what's happening now. To watch one
 REM process's raw output directly instead: `powershell Get-Content -Wait logs\rust.log`
 REM (or julia.log / phone_bridge.log) in any terminal.
-if not exist logs mkdir logs
+set "ROOT=%~dp0.."
+if not exist "%ROOT%\logs" mkdir "%ROOT%\logs"
 
 REM ============================================================================
 REM [0/5] PREFLIGHT.  Nothing below this block existed, and its absence was three
@@ -44,14 +45,14 @@ REM
 REM `eol=#` skips the comment lines; `tokens=1,* delims==` splits on the FIRST `=` only,
 REM so values containing `=` survive intact. An empty value (`FACE_REC_ENABLED=`)
 REM correctly leaves the variable undefined, which is what `if defined` below wants.
-if not exist "%~dp0.env" (
-    echo [FAIL] No .env found at %~dp0.env
+if not exist "%ROOT%\.env" (
+    echo [FAIL] No .env found at %ROOT%\.env
     echo        Copy .env.example to .env and set IPC_SECRET to a real random value
     echo        ^(e.g. `openssl rand -hex 32`^). Rust and Python both refuse to start without it.
     pause
     exit /b 1
 )
-for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%~dp0.env") do (
+for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%ROOT%\.env") do (
     if not "%%~A"=="" set "%%~A=%%~B"
 )
 
@@ -148,24 +149,18 @@ if not errorlevel 1 (
 echo.
 
 echo [1/5] Booting Rust Safety Governance Daemon...  (-^> logs\rust.log)
-start "Rust Watchdog" cmd /k "cd /d %~dp0rust_governance && ("%CARGO_EXE%" run > %~dp0logs\rust.log 2>&1)"
+start "Rust Watchdog" cmd /k "cd /d %ROOT%\native\safety_governance && ("%CARGO_EXE%" run > %ROOT%\logs\rust.log 2>&1)"
 timeout /t 2 /nobreak >nul
 
-echo [2/5] Booting Julia Physics Microservice...  (-^> logs\julia.log)
-REM Expect logs\julia.log to stay EMPTY for the first 60-90 s: bridge.jl runs warm_jit()
-REM (BUG-59) before it binds :5555, and that is the whole point of the warmup. LOG-01 made
-REM the file populate at all -- Julia block-buffers a redirected stdout and this process
-REM never exits, so every println now goes through a flushing log_line helper.
-if defined JULIA_EXE (
-    start "Julia Physics Engine" cmd /k "cd /d %~dp0julia_engine && ("%JULIA_EXE%" bridge.jl > %~dp0logs\julia.log 2>&1)"
+echo [2/5] Physics Engine: using in-process NumPy default ^(set PHYSICS_BACKEND=julia to use Julia^).
+if /I "%PHYSICS_BACKEND%"=="julia" if defined JULIA_EXE (
+    start "Julia Physics Engine" cmd /k "cd /d %ROOT%\services\julia_physics && ("%JULIA_EXE%" bridge.jl > %ROOT%\logs\julia.log 2>&1)"
     timeout /t 2 /nobreak >nul
-) else (
-    echo     Skipped -- see the julia warning above.
 )
 
 echo [2b] Face Recognition Sidecar (optional)...
 if defined FACE_REC_ENABLED (
-    start "Face Recognition" cmd /k "cd /d %~dp0face_recognition_service && (uv run uvicorn service:app --host 0.0.0.0 --port 8001 > %~dp0logs\face_recognition.log 2>&1)"
+    start "Face Recognition" cmd /k "cd /d %ROOT%\services\face_recognition && (uv run uvicorn service:app --host 0.0.0.0 --port 8001 > %ROOT%\logs\face_recognition.log 2>&1)"
     timeout /t 3 /nobreak >nul
     echo     Face Recognition Sidecar started on :8001  (-^> logs\face_recognition.log)
 ) else (
@@ -262,30 +257,15 @@ if not errorlevel 1 (
 echo [3/5] Booting Python Intelligence Core...  (own console -- also captures the in-process C++ vision module's output)
 REM -u because a redirected Python stdout block-buffers; the orchestrator's window is not
 REM redirected, but keep the flag so piping this window's output anywhere still works.
-start "Python Logic" cmd /k "cd /d %~dp0python_engine && uv run python -u run_server.py"
+start "Python Logic" cmd /k "cd /d %ROOT%\services\orchestrator && uv run python -u run_server.py"
 timeout /t 2 /nobreak >nul
 
 echo [4/5] Phone vision input...
-REM The standalone BlindAssistant.exe (its own DirectShow camera + SAPI voice) is not part of
-REM this topology -- it has no mechanism to consume a phone's video stream, only a local
-REM webcam. Phone frames reach the vision pipeline through blind_vision.pyd running *inside*
-REM this Python process instead (VISION_SOURCE=phone_bridge in .env), fed by
-REM phone_bridge_process.py below as a separate process publishing over ZMQ on :5560.
-REM The adb forward it needs is now set up at [3a] above, before this starts.
-start "Phone Bridge" cmd /k "cd /d %~dp0python_engine && (uv run python -u bridges\phone_bridge_process.py --port 9100 > %~dp0logs\phone_bridge.log 2>&1)"
-echo     Phone bridge started (-^> logs\phone_bridge.log). It locates the companion repo's
-echo     receiver.py automatically ^(sibling "blind app" checkout^); set PHONE_BRIDGE_REPO in
-echo     .env only if yours lives elsewhere. See mobile_app\README.md.
+start "Phone Bridge" cmd /k "cd /d %ROOT%\services\orchestrator && (uv run python -u bridges\phone_bridge_process.py --port 9100 > %ROOT%\logs\phone_bridge.log 2>&1)"
+echo     Phone bridge started (-^> logs\phone_bridge.log).
 
 echo [4b] Voice commands from the phone's microphone (optional)...
-REM Feature-request addition. Subscribes to the SAME ZMQ endpoint as the phone bridge above
-REM (:5560, topic "audio") -- no new adb forward needed for this one: mic audio already rides
-REM the existing tcp:9100->9000 forward as part of the sensor stream. This is a *different* new
-REM channel than AUDIO_OUTPUT_TARGET=phone (that one is laptop-to-phone speech, tcp:9101->9001,
-REM see .env.example) -- this one is phone-to-laptop, for recognizing what the user says.
-REM Written and tested against synthetic audio (tests/test_mic_listener.py) but never run
-REM against a real phone mic -- watch logs\mic_listener.log the first time.
-start "Phone Mic Listener" cmd /k "cd /d %~dp0python_engine && (uv run python -u mic_listener.py > %~dp0logs\mic_listener.log 2>&1)"
+start "Phone Mic Listener" cmd /k "cd /d %ROOT%\services\orchestrator && (uv run python -u mic_listener.py > %ROOT%\logs\mic_listener.log 2>&1)"
 echo     Started (-^> logs\mic_listener.log). Needs the phone bridge above already running.
 echo     Use `python mic_listener.py --local-mic` instead to test with this machine's own
 echo     microphone when no phone is connected.
@@ -303,18 +283,15 @@ REM NOT started by default because it runs a SECOND copy of YOLO on the same fra
 REM RTX 3050 the two coexist (~10 ms of GPU each), but if you are measuring the orchestrator's
 REM frame budget you want this window closed. Set SHOW_DETECTION_VIEWER=1 to launch it.
 if /I "%SHOW_DETECTION_VIEWER%"=="1" (
-    start "Detection Viewer" cmd /k "cd /d %~dp0 && uv run python -u tools\detection_viewer.py"
+    start "Detection Viewer" cmd /k "cd /d %ROOT% && uv run python -u tools\detection_viewer.py"
     echo     Detection viewer started ^(SHOW_DETECTION_VIEWER=1^). Press q to close it.
 ) else (
     echo     Detection viewer NOT started. Set SHOW_DETECTION_VIEWER=1 to see bounding boxes,
     echo     or run: uv run python tools\detection_viewer.py
 )
 
-echo [5/5] Booting React UI Dashboard  (the monitoring station -- http://localhost:3000)...
-REM Deliberately NOT redirected to a file: this is the one window whose first three lines you
-REM need to read, because vite prints the port it actually got (see BOOT-05 above) and
-REM SystemLogHub does not tail a dashboard log.
-start "UI Dashboard" cmd /k "cd /d %~dp0ui_dashboard && npm run dev"
+echo [5/5] Booting React Console Dashboard  (http://localhost:3000)...
+start "UI Console" cmd /k "cd /d %ROOT%\apps\console && npm run dev"
 
 
 echo.

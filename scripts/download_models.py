@@ -79,9 +79,9 @@ def download_hf_file(repo_id: str, filename: str, dest_dir: str) -> str:
 
 
 def main():
-    base_dir = os.path.dirname(os.path.abspath(__file__))
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     import sys
-    sys.path.insert(0, os.path.join(base_dir, "python_engine"))
+    sys.path.insert(0, os.path.join(base_dir, "services", "orchestrator"))
     from model_paths import (MODELS_DIR, YOLO_ONNX, LLAVA_WEIGHTS, LLAVA_MMPROJ,
                              MISTRAL, DEPTH_MODEL)
     models_dir = MODELS_DIR

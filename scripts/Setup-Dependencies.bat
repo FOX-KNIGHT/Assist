@@ -15,7 +15,7 @@ REM  behind someone's back is not a thing a setup script should do. It CHECKS fo
 REM  tells you exactly what is missing and where to get it.
 REM ==============================================================================================
 
-set "ROOT=%~dp0"
+for %%I in ("%~dp0..") do set "ROOT=%%~fI\"
 set "MISSING="
 set "WARN="
 
@@ -103,7 +103,7 @@ REM ------------------------------------------------------------------ Python
 echo.
 echo  [3/7] Python dependencies  ^(this is the long one^)...
 echo.
-pushd "%ROOT%python_engine"
+pushd "%ROOT%services\orchestrator"
 if defined USE_UV (
     if not exist ".venv" (
         echo      Creating .venv with uv...
@@ -113,6 +113,12 @@ if defined USE_UV (
     set "VIRTUAL_ENV=.venv"
     uv pip install -r requirements.txt
     if errorlevel 1 ( echo      [FAIL] requirements.txt install failed. & set "WARN=1" )
+    where nvidia-smi >nul 2>&1
+    if not errorlevel 1 (
+        echo      Installing CUDA 12 ONNX Runtime wheels ^(requirements-cuda.txt^)...
+        uv pip install -r requirements-cuda.txt
+        if errorlevel 1 ( echo      [WARN] CUDA ORT wheel install failed. & set "WARN=1" )
+    )
     echo      Installing requirements-optional.txt ^(VLM, mic, ultralytics^)...
     uv pip install -r requirements-optional.txt
     if errorlevel 1 ( echo      [WARN] optional deps failed; the core loop still runs. & set "WARN=1" )
@@ -122,6 +128,11 @@ if defined USE_UV (
     python -m pip install --upgrade pip >nul 2>&1
     pip install -r requirements.txt
     if errorlevel 1 ( echo      [FAIL] requirements.txt install failed. & set "WARN=1" )
+    where nvidia-smi >nul 2>&1
+    if not errorlevel 1 (
+        pip install -r requirements-cuda.txt
+        if errorlevel 1 ( echo      [WARN] CUDA ORT wheel install failed. & set "WARN=1" )
+    )
     pip install -r requirements-optional.txt
     if errorlevel 1 ( echo      [WARN] optional deps failed; the core loop still runs. & set "WARN=1" )
 )
@@ -131,7 +142,7 @@ REM ------------------------------------------------------------------ Node / Ju
 echo.
 echo  [4/7] Dashboard ^(Node^) and physics ^(Julia^) dependencies...
 echo.
-pushd "%ROOT%ui_dashboard"
+pushd "%ROOT%apps\console"
 if exist "node_modules" (
     echo      [ ok ] node_modules present ^(run 'npm install' yourself to refresh^)
 ) else (
@@ -152,14 +163,14 @@ where flutter >nul 2>&1
 if errorlevel 1 (
     echo      [skip] Flutter not installed - skipping the admin app.
 ) else (
-    if exist "%ROOT%..\admin_app\pubspec.yaml" (
-        pushd "%ROOT%..\admin_app"
+    if exist "%ROOT%apps\caregiver\pubspec.yaml" (
+        pushd "%ROOT%apps\caregiver"
         flutter pub get
         if errorlevel 1 ( echo      [WARN] flutter pub get failed. & set "WARN=1" )
         popd
-        echo      [ ok ] Build it with:  cd ..\admin_app ^&^& flutter build apk --release
+        echo      [ ok ] Build it with:  cd apps\caregiver ^&^& flutter build apk --release
     ) else (
-        echo      [WARN] admin_app\ not found beside this repo.
+        echo      [WARN] apps\caregiver\ not found.
         set "WARN=1"
     )
 )
@@ -170,10 +181,10 @@ echo  [6/7] Model weights  ^(~9 GB on a first run - skips whatever you already h
 echo.
 pushd "%ROOT%"
 if defined USE_UV (
-    pushd "%ROOT%python_engine" & set "VIRTUAL_ENV=.venv" & uv run python "%ROOT%download_models.py" & popd
+    pushd "%ROOT%services\orchestrator" & set "VIRTUAL_ENV=.venv" & uv run python "%ROOT%scripts\download_models.py" & popd
 ) else (
-    call "%ROOT%python_engine\venv\Scripts\activate.bat"
-    python "%ROOT%download_models.py"
+    call "%ROOT%services\orchestrator\venv\Scripts\activate.bat"
+    python "%ROOT%scripts\download_models.py"
 )
 if errorlevel 1 ( echo      [WARN] Model download reported a problem; re-run to resume. & set "WARN=1" )
 popd
