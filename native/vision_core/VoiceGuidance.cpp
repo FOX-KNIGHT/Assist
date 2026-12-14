@@ -4,6 +4,8 @@
 #include "VoiceGuidance.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <fstream>
 #include <thread>
 #include <vector>
 #ifdef _WIN32
@@ -27,28 +29,32 @@ static uint64_t GetTickCount64_Fallback() {
 
 VoiceGuidance::VoiceGuidance()
 #ifdef _WIN32
-    : m_pVoice(nullptr), m_hWaveOut(nullptr), m_initialized(false), m_muted(false), m_wpm(160),
+    : m_pVoice(nullptr), m_hWaveOut(nullptr), m_comInitialized(false), m_shuttingDown(false), m_initialized(false), m_muted(false), m_wpm(160),
 #else
-    : m_initialized(false), m_muted(false), m_wpm(160),
+    : m_shuttingDown(false), m_initialized(false), m_muted(false), m_wpm(160),
 #endif
       m_lastSpeakTickCount(0), m_lastPriority(AlertPriority::ROUTINE) {
 }
 
 VoiceGuidance::~VoiceGuidance() {
+    m_shuttingDown.store(true);
+    if (m_sonarFuture.valid()) {
+        m_sonarFuture.wait();
+    }
 #ifdef _WIN32
     if (m_pVoice) {
         m_pVoice->Release();
         m_pVoice = nullptr;
     }
     if (m_hWaveOut) {
-        // BUG-77 fix: release the persistent beep device opened in Initialize(). A beep thread
-        // could in principle still be mid-playback here; waveOutClose() on a device with a
-        // pending buffer fails gracefully (returns WAVERR_STILLPLAYING) rather than crashing, and
-        // this destructor only ever runs at process shutdown, same lifetime as m_pVoice above.
+        waveOutReset(m_hWaveOut);
         waveOutClose(m_hWaveOut);
         m_hWaveOut = nullptr;
     }
-    CoUninitialize();
+    if (m_comInitialized) {
+        CoUninitialize();
+        m_comInitialized = false;
+    }
 #endif
 }
 
@@ -58,7 +64,9 @@ bool VoiceGuidance::Initialize() {
 
 #ifdef _WIN32
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) {
+    if (hr == S_OK || hr == S_FALSE) {
+        m_comInitialized = true;
+    } else if (hr != RPC_E_CHANGED_MODE) {
         return false;
     }
 
@@ -185,12 +193,18 @@ void VoiceGuidance::SpeakAlert(const std::wstring& message, AlertPriority priori
     // on the assistive device itself. fork()+execlp() passes the text as a single argv element —
     // no shell ever parses it, so there is nothing in the message that can be interpreted as
     // shell syntax regardless of what characters it contains.
-    std::string narrowMessage(message.begin(), message.end()); // simplistic wide->narrow conversion
+    std::string narrowMessage;
+    narrowMessage.reserve(message.size());
+    for (wchar_t ch : message) {
+        narrowMessage.push_back((ch >= 0 && ch < 128) ? static_cast<char>(ch) : ' ');
+    }
     pid_t pid = fork();
     if (pid == 0) {
-        // Child: exec espeak-ng directly, no shell in between. _exit (not exit) so we never run
-        // any of the parent's cleanup/destructor logic twice if exec somehow fails.
+#ifdef __APPLE__
+        execlp("say", "say", "-r", std::to_string(m_wpm).c_str(), narrowMessage.c_str(), (char*)nullptr);
+#else
         execlp("espeak-ng", "espeak-ng", "-s", std::to_string(m_wpm).c_str(), narrowMessage.c_str(), (char*)nullptr);
+#endif
         _exit(127);
     }
     // Parent: intentionally don't wait, matching the original's non-blocking "&" behaviour —
@@ -204,31 +218,35 @@ void VoiceGuidance::SpeakAlert(const std::wstring& message, AlertPriority priori
 }
 
 void VoiceGuidance::PlaySonarWarning(float distanceMeters, float azimuthDeg) {
-    if (m_muted || distanceMeters > 2.5f) return;
+    if (m_muted || m_shuttingDown.load() || distanceMeters > 2.5f) return;
     
     // Throttle beeps to prevent thread spam
 #ifdef _WIN32
     ULONGLONG now = GetTickCount64();
-    static ULONGLONG lastBeepTime = 0;
+    static std::atomic<ULONGLONG> lastBeepTime{0};
 #else
     uint64_t now = GetTickCount64_Fallback();
-    static uint64_t lastBeepTime = 0;
+    static std::atomic<uint64_t> lastBeepTime{0};
 #endif
-    if (now - lastBeepTime < 150) return;
-    lastBeepTime = now;
+    auto prev = lastBeepTime.load();
+    if (now - prev < 150) return;
+    if (!lastBeepTime.compare_exchange_strong(prev, now)) return;
 
     // Acoustic Sonar Earcon: pitch scales inversely with distance
     uint32_t freq = (uint32_t)(1000.0f + ((std::max)(0.0f, 2.0f - distanceMeters) * 800.0f));
     uint32_t dur = (distanceMeters < 1.0f) ? 120 : 60;
-    
-    // BUG-77 fix: this thread used to waveOutOpen() its own device and waveOutClose() it again
-    // ~60-130ms later — every single beep, up to once per 150ms. It now reuses the single handle
-    // Initialize() opened for the process's lifetime; see VoiceGuidance.h for why this takes its
-    // own m_waveOutMutex rather than the m_mutex SpeakAlert holds.
-    std::thread([this, freq, dur, azimuthDeg]() {
+
+    if (m_sonarFuture.valid()) {
+        if (m_sonarFuture.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+            return;
+        }
+    }
+
+    m_sonarFuture = std::async(std::launch::async, [this, freq, dur, azimuthDeg]() {
+        if (m_shuttingDown.load()) return;
 #ifdef _WIN32
         std::lock_guard<std::mutex> waveLock(m_waveOutMutex);
-        if (!m_hWaveOut) return; // Initialize()'s waveOutOpen failed; earcon skipped, not fatal.
+        if (!m_hWaveOut || m_shuttingDown.load()) return;
 
         float pan = (std::max)(-1.0f, (std::min)(1.0f, azimuthDeg / 90.0f));
         float leftVol = pan < 0.0f ? 1.0f : 1.0f - pan;
@@ -239,11 +257,10 @@ void VoiceGuidance::PlaySonarWarning(float distanceMeters, float azimuthDeg) {
         for (int i = 0; i < samples; ++i) {
             float t = (float)i / 44100.0f;
             short val = (short)(sin(t * freq * 2.0f * 3.14159265f) * 16000.0f);
-            
-            // Apply exponential envelope to avoid clicks
+
             float env = 1.0f;
-            if (i < 441) env = i / 441.0f; // 10ms fade in
-            else if (i > samples - 441) env = (samples - i) / 441.0f; // 10ms fade out
+            if (i < 441) env = i / 441.0f;
+            else if (i > samples - 441) env = (samples - i) / 441.0f;
 
             buffer[i * 2] = (short)(val * leftVol * env);
             buffer[i * 2 + 1] = (short)(val * rightVol * env);
@@ -255,21 +272,59 @@ void VoiceGuidance::PlaySonarWarning(float distanceMeters, float azimuthDeg) {
 
         if (waveOutPrepareHeader(m_hWaveOut, &header, sizeof(WAVEHDR)) != MMSYSERR_NOERROR) return;
 
-        // BUG-77 fix: the original never checked this. Sleeping for `dur` after a write that
-        // never started would hold m_waveOutMutex for the full beep duration for no reason, and
-        // still call waveOutUnprepareHeader on a header the device never accepted.
         if (waveOutWrite(m_hWaveOut, &header, sizeof(WAVEHDR)) == MMSYSERR_NOERROR) {
             Sleep(dur + 10);
         }
 
         waveOutUnprepareHeader(m_hWaveOut, &header, sizeof(WAVEHDR));
 #else
-        // Basic Linux ALSA/beep fallback stub
-        std::cout << "[SONAR BEEP] Freq: " << freq << "Hz Dur: " << dur << "ms" << std::endl;
-        std::string cmd = "beep -f " + std::to_string(freq) + " -l " + std::to_string(dur);
-        std::system(cmd.c_str());
+        // POSIX native PCM WAV synthesis + afplay (macOS) or aplay (Linux) via exec (no std::system).
+        std::lock_guard<std::mutex> waveLock(m_waveOutMutex);
+        if (m_shuttingDown.load()) return;
+        float pan = (std::max)(-1.0f, (std::min)(1.0f, azimuthDeg / 90.0f));
+        float leftVol = pan < 0.0f ? 1.0f : 1.0f - pan;
+        float rightVol = pan > 0.0f ? 1.0f : 1.0f + pan;
+
+        uint32_t sampleRate = 44100;
+        uint32_t numSamples = (sampleRate * dur) / 1000;
+        uint32_t dataBytes = numSamples * 4;
+        uint32_t riffSize = 36 + dataBytes;
+
+        std::string tmpPath = "/tmp/blind_sonar_" + std::to_string(getpid()) + ".wav";
+        std::ofstream wav(tmpPath, std::ios::binary);
+        if (!wav) return;
+        auto writeU32 = [&](uint32_t v) { wav.write(reinterpret_cast<const char*>(&v), 4); };
+        auto writeU16 = [&](uint16_t v) { wav.write(reinterpret_cast<const char*>(&v), 2); };
+        wav.write("RIFF", 4); writeU32(riffSize); wav.write("WAVE", 4);
+        wav.write("fmt ", 4); writeU32(16); writeU16(1); writeU16(2);
+        writeU32(sampleRate); writeU32(sampleRate * 4); writeU16(4); writeU16(16);
+        wav.write("data", 4); writeU32(dataBytes);
+        for (uint32_t i = 0; i < numSamples; ++i) {
+            float t = (float)i / (float)sampleRate;
+            float env = 1.0f;
+            if (i < 441) env = i / 441.0f;
+            else if (i > numSamples - 441) env = (numSamples - i) / 441.0f;
+            float sample = std::sin(t * (float)freq * 2.0f * 3.14159265f) * 14000.0f * env;
+            int16_t l = (int16_t)(sample * leftVol);
+            int16_t r = (int16_t)(sample * rightVol);
+            wav.write(reinterpret_cast<const char*>(&l), 2);
+            wav.write(reinterpret_cast<const char*>(&r), 2);
+        }
+        wav.close();
+
+        pid_t pid = fork();
+        if (pid == 0) {
+#ifdef __APPLE__
+            execlp("afplay", "afplay", tmpPath.c_str(), (char*)nullptr);
+#else
+            execlp("aplay", "aplay", "-q", tmpPath.c_str(), (char*)nullptr);
 #endif
-    }).detach();
+            _exit(127);
+        } else if (pid > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(dur + 20));
+        }
+#endif
+    });
 }
 
 void VoiceGuidance::SetSpeechRate(int wpm) {

@@ -9,6 +9,8 @@
 #include <cstdint>
 #endif
 
+#include <atomic>
+#include <future>
 #include <string>
 #include <vector>
 #include <mutex>
@@ -45,14 +47,11 @@ public:
 private:
 #ifdef _WIN32
     ISpVoice* m_pVoice;
-    // BUG-77 fix: PlaySonarWarning used to waveOutOpen() a brand-new device inside a brand-new
-    // std::thread on every single beep (throttled to once per 150ms) and waveOutClose() it again
-    // ~60-130ms later when that thread woke up. Device open/close is a real round trip through the
-    // Windows audio stack (WAVE_MAPPER resolves and renegotiates the default device each time) —
-    // directly on the one path this system's own latency budget is strictest about. One handle is
-    // now opened in Initialize() and reused for the process's lifetime; see VoiceGuidance.cpp.
     HWAVEOUT m_hWaveOut;
+    bool m_comInitialized;
 #endif
+    std::atomic<bool> m_shuttingDown;
+    std::future<void> m_sonarFuture;
     bool m_initialized;
     bool m_muted;
     int m_wpm;

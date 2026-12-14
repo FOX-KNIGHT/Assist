@@ -5,6 +5,7 @@
 #include <vector>
 #include <string>
 #include "KalmanTracker.h"
+#include "SafetyConstants.h"
 
 enum class NavigationCommand {
     CLEAR_CORRIDOR = 0,
@@ -30,9 +31,14 @@ class OccupancyGrid {
 public:
     OccupancyGrid(float corridorHalfWidth = 0.45f);
 
-    CorridorZoneStatus EvaluateCorridors(const std::vector<TrackedObstacle>& obstacles);
+    CorridorZoneStatus EvaluateCorridors(const std::vector<TrackedObstacle>& obstacles,
+                                         float frameWidth = Safety::DEFAULT_FRAME_WIDTH,
+                                         float focalLengthPx = Safety::DEFAULT_FOCAL_LENGTH_PX,
+                                         float principalX = -1.0f);
 
-    static std::wstring CommandToVoiceString(NavigationCommand cmd, float closestDepth, int steps = 1, float approachSpeed = 0.0f, int threatLevel = 1);
+    static std::wstring CommandToVoiceString(NavigationCommand cmd, float closestDepth, int steps = 1,
+                                             float approachSpeed = 0.0f, int threatLevel = 1,
+                                             const std::string& closestLabel = "Obstacle");
 
 private:
     float m_corridorHalfWidth;

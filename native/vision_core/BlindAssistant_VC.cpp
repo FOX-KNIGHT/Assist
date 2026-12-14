@@ -189,16 +189,25 @@ void DrawMatToHDC(HDC hdc, const cv::Mat& mat, const RECT& targetRect) {
 }
 
 void ProcessNextNavigationFrame(HWND hwnd) {
+    static ULONGLONG lastFrameTick = GetTickCount64();
+    cv::Mat liveFrame;
     if (g_cameraActive && g_pCapture && g_pCapture->isOpened()) {
-        *g_pCapture >> g_currentFrame;
+        *g_pCapture >> liveFrame;
     }
 
-    if (g_currentFrame.empty()) {
-        // Fallback display if physical camera disconnected
+    if (liveFrame.empty()) {
+        // Fallback display if physical camera disconnected (keep out of detector!)
         g_currentFrame = cv::Mat(480, 640, CV_8UC3, cv::Scalar(24, 28, 36));
         cv::putText(g_currentFrame, "SEARCHING FOR PHYSICAL WEBCAM FEED...", cv::Point(140, 240),
                     cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(160, 180, 200), 2);
     } else {
+        g_currentFrame = liveFrame;
+        ULONGLONG frameNow = GetTickCount64();
+        float dtSeconds = (float)(frameNow - lastFrameTick) / 1000.0f;
+        lastFrameTick = frameNow;
+        if (dtSeconds < 0.005f) dtSeconds = 0.005f;
+        if (dtSeconds > 0.25f) dtSeconds = 0.25f;
+
         auto rawDetections = g_vision.DetectFrame(g_currentFrame, true);
 
         std::vector<cv::Rect> bboxes;
@@ -210,8 +219,14 @@ void ProcessNextNavigationFrame(HWND hwnd) {
             confs.push_back(d.confidence);
         }
 
-        g_activeTracks = g_tracker.UpdateTracks(bboxes, labels, confs, 0.033f, g_kinematics);
-        g_currentStatus = g_grid.EvaluateCorridors(g_activeTracks);
+        g_kinematics.SetFrameWidth((float)g_currentFrame.cols);
+        g_activeTracks = g_tracker.UpdateTracks(bboxes, labels, confs, dtSeconds, g_kinematics);
+        g_currentStatus = g_grid.EvaluateCorridors(
+            g_activeTracks,
+            (float)g_currentFrame.cols,
+            g_kinematics.GetFocalLengthX(),
+            g_kinematics.GetPrincipalX()
+        );
 
         // Overlay Kalman Trajectory HUD onto live frame
         for (const auto& obs : g_activeTracks) {
@@ -238,33 +253,27 @@ void ProcessNextNavigationFrame(HWND hwnd) {
                         cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(0, 0, 0), 2);
         }
 
+        const float frameW = (float)(std::max)(1, g_currentFrame.cols);
         ULONGLONG now = GetTickCount64();
-        // Deep-scan fix: this was 5000 (once every 5s). BlindAssistant_Headless.cpp's identical
-        // telemetry block uses 200ms (5Hz), explicitly commented "to save power" for the
-        // Pi/Jetson edge target. This is the Windows build — normally the more capable, typically
-        // mains-powered platform — sending Julia's social-force crowd-navigation physics (FR-8)
-        // pedestrian positions 25x less often than the power-constrained edge target, with no
-        // comment explaining why. A pedestrian can move several metres in 5 seconds; nothing
-        // suggests this was an intentional platform-specific tuning choice rather than a drifted
-        // copy of this block. Matched to the same 200ms/5Hz cadence headless already uses.
         if (g_udpSocket != INVALID_SOCKET && (now - g_lastTelemetryTick > 200)) {
             g_lastTelemetryTick = now;
             std::ostringstream jsonPayload;
             jsonPayload << "{ \"type\": \"scene\", \"labels\": [";
             for (size_t i = 0; i < g_activeTracks.size(); ++i) {
-                jsonPayload << "\"" << g_activeTracks[i].label << "\"";
+                std::string esc;
+                for (char ch : g_activeTracks[i].label) {
+                    if (ch == '"' || ch == '\\') esc.push_back('\\');
+                    esc.push_back(ch);
+                }
+                jsonPayload << "\"" << esc << "\"";
                 if (i < g_activeTracks.size() - 1) jsonPayload << ", ";
             }
             jsonPayload << "], \"pedestrians\": [";
             bool firstPed = true;
             for (size_t i = 0; i < g_activeTracks.size(); ++i) {
-                // BUG-33 follow-on: "YOLO Threat" is no longer emitted now that real COCO labels
-                // survive the decode (see HybridVisionEngine.cpp BUG-31). Match the person class so
-                // the Julia social-force crowd navigation keeps receiving pedestrian coordinates.
                 if (g_activeTracks[i].label == "Person Ahead" || g_activeTracks[i].label == "person") {
                     if (!firstPed) jsonPayload << ", ";
-                    // Map camera X to rough world X (assuming 5m width field of view at this depth)
-                    float x = ((g_activeTracks[i].GetCenter().x / 640.0f) - 0.5f) * 5.0f;
+                    float x = g_activeTracks[i].kinematics.lateralX;
                     float y = g_activeTracks[i].kinematics.depthZ;
                     jsonPayload << "{ \"x\": " << x << ", \"y\": " << y << " }";
                     firstPed = false;
@@ -281,9 +290,7 @@ void ProcessNextNavigationFrame(HWND hwnd) {
         for (const auto& obs : g_activeTracks) {
             if (obs.kinematics.depthZ < minDepth) {
                 minDepth = obs.kinematics.depthZ;
-                // Calculate azimuth based on center x. Camera is assumed to be 640px wide.
-                // 0 is left (-90 deg), 320 is center (0 deg), 640 is right (90 deg).
-                targetAzimuth = ((obs.GetCenter().x / 640.0f) * 180.0f) - 90.0f;
+                targetAzimuth = ((obs.GetCenter().x / frameW) * 180.0f) - 90.0f;
             }
         }
         if (minDepth < 1.7f) {

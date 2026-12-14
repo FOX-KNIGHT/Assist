@@ -22,7 +22,10 @@ public:
     std::vector<HybridDetection> DetectFrame(cv::Mat& frame, bool enableMOG2Motion = true);
 
     void SetPrivacyMode(bool enable) { m_privacyMode = enable; }
-    bool IsHardwareAccelerated() const { return m_yoloLoaded; }
+    void SetCameraIntrinsics(float focalLengthPx) { if (focalLengthPx > 0.0f) m_focalLength = focalLengthPx; }
+    float GetFocalLength() const { return m_focalLength; }
+    bool IsHardwareAccelerated() const { return m_yoloAccelerated; }
+    bool IsYoloLoaded() const { return m_yoloLoaded; }
 
 private:
     bool m_privacyMode = false;
@@ -34,6 +37,7 @@ private:
     // Deep Learning YOLO Network
     cv::dnn::Net m_yoloNet;
     bool m_yoloLoaded;
+    bool m_yoloAccelerated = false;
     std::vector<std::string> m_yoloClasses;
 
     // Runs YOLO on one region of `frame` (a motion crop, or the full frame for the periodic

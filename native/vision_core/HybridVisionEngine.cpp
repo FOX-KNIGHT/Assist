@@ -6,7 +6,13 @@
 #include "SafetyConstants.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#if defined(__has_include)
+#if __has_include(<opencv2/core/cuda.hpp>)
 #include <opencv2/core/cuda.hpp>
+#define BLIND_HAS_CUDA_HEADER 1
+#endif
+#endif
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -74,11 +80,12 @@ std::string GetModelsDir() {
         }
     }
 #else
-    // Linux/POSIX Fallback
+    // POSIX / macOS / Linux Fallback
     std::vector<std::string> candidates = {
         "models",
         "../models",
-        "../../models"
+        "../../models",
+        "../../../models"
     };
     for (const auto& c : candidates) {
         if (access(c.c_str(), F_OK) == 0) {
@@ -158,74 +165,33 @@ HybridVisionEngine::HybridVisionEngine()
             m_yoloNet.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
         }
         m_yoloLoaded = !m_yoloNet.empty();
+        m_yoloAccelerated = false;
         if (m_yoloLoaded) {
-            // BUG-63. `setPreferableTarget` does NOT validate — OpenCV checks the
-            // backend/target pairing inside `forward()`, in `validateBackendAndTarget`. So the
-            // try/catch around the setters above catches nothing, and on any Windows machine
-            // whose OpenCV was built without OpenVINO (which includes the official prebuilt) the
-            // DNN_TARGET_NPU selection above throws on the FIRST FRAME, not at load.
-            //
-            // The consequence was the worst available combination: this function printed
-            // "Successfully loaded YOLO11s ONNX model", then the first `forward()` threw,
-            // `m_yoloLoaded` was set false permanently at the catch site in DetectFrame, and the
-            // system ran HOG/Haar-only for the rest of the session — the large capability loss
-            // CLAUDE.md flags as TRD debt #4 and the main ARM-porting hazard. Observed here on
-            // the primary dev machine, not on ARM.
-            //
-            // Probe the pairing with a real forward pass and fall back to CPU if it is rejected.
-            // Costs one inference at startup and warms the net as a side effect.
             auto probe_forward = [&]() {
-                cv::Mat probe = cv::Mat::zeros(416, 416, CV_8UC3);
-                cv::Mat blob = cv::dnn::blobFromImage(probe, 1 / 255.0, cv::Size(416, 416),
+                cv::Mat probe = cv::Mat::zeros(Safety::MODEL_INPUT_SIZE, Safety::MODEL_INPUT_SIZE, CV_8UC3);
+                cv::Mat blob = cv::dnn::blobFromImage(probe, 1 / 255.0,
+                                                      cv::Size(Safety::MODEL_INPUT_SIZE, Safety::MODEL_INPUT_SIZE),
                                                       cv::Scalar(0, 0, 0), true, false);
                 m_yoloNet.setInput(blob);
                 m_yoloNet.forward();
             };
 
-            // Latency-reduction addition: measured (not assumed) that this exact model, run the
-            // way this code already runs it, costs ~74ms median CPU-only, no GPU/NPU, on a real
-            // ONNX Runtime benchmark against the actual bundled yolo11s.onnx at this same 416x416
-            // input size — that alone exceeds this whole system's 50ms target, before any other
-            // pipeline stage. GPU inference on a compatible NVIDIA card is commonly 5-20x faster
-            // than CPU for a model this size, which is the single largest lever available for
-            // this specific bottleneck — larger than any orchestration-level change, because none
-            // of that code runs before or during this forward pass. Tried first, ahead of the
-            // existing NPU attempt, using the exact same probe-and-validate pattern BUG-63 already
-            // established: a backend/target pair that merely *sets* without throwing is not
-            // evidence it works (that was BUG-63 itself), so this is validated with a real forward
-            // pass exactly like the NPU path below is, not trusted on the strength of setting it.
-            //
-            // DNN_BACKEND_CUDA/DNN_TARGET_CUDA are always declared in OpenCV's public headers
-            // regardless of how a given build was compiled — referencing them here compiles
-            // cleanly on any reasonably recent OpenCV, on any platform. Whether they *work* at
-            // runtime depends on OpenCV having actually been built with CUDA support (`WITH_CUDA
-            // =ON` and the CUDA/cuDNN toolkit present at build time) and an NVIDIA GPU being
-            // physically present — neither is true in this sandbox (no GPU exists here at all),
-            // so this path has been verified to compile and to fail safely into the existing
-            // NPU/CPU logic, but the actual speedup it exists to provide can only be confirmed on
-            // real GPU hardware, which nothing in this pipeline's development has had access to.
             bool cuda_ready = false;
-            // Latency-reduction addition, fix found by actually running this, not assumed
-            // correct: the first version of this gate relied only on probe_forward() not
-            // throwing to decide CUDA was working — and on a real run against this exact code,
-            // OpenCV logged "DNN module was not built with CUDA backend; switching to CPU" and
-            // then the probe *succeeded anyway*, because OpenCV silently self-corrects to CPU
-            // internally rather than throwing when the requested backend isn't actually built
-            // in. Left as written, this would have logged "Successfully loaded YOLO11s ONNX
-            // model (CUDA GPU)" while silently running on CPU — the exact shape of failure
-            // BUG-63 above exists to describe (a success message with no relationship to what
-            // actually executed), just reached by a different path this time (a graceful
-            // internal fallback instead of a thrown exception). Gating on
-            // cv::cuda::getCudaEnabledDeviceCount() first — a real, dedicated query for whether
-            // this OpenCV build has CUDA support AND a device is present — closes that gap: the
-            // probe is still run afterward, but only to confirm a CUDA path that was already
-            // confirmed possible, not to infer it from the absence of a thrown exception.
-            if (cv::cuda::getCudaEnabledDeviceCount() > 0) {
+            int cudaCount = 0;
+#ifdef BLIND_HAS_CUDA_HEADER
+            try {
+                cudaCount = cv::cuda::getCudaEnabledDeviceCount();
+            } catch (...) {
+                cudaCount = 0;
+            }
+#endif
+            if (cudaCount > 0) {
                 try {
                     m_yoloNet.setPreferableBackend(cv::dnn::DNN_BACKEND_CUDA);
                     m_yoloNet.setPreferableTarget(cv::dnn::DNN_TARGET_CUDA);
                     probe_forward();
                     cuda_ready = true;
+                    m_yoloAccelerated = true;
                     std::cout << "[VISION INIT] Successfully loaded YOLO11s ONNX model (CUDA GPU)."
                               << std::endl;
                 } catch (const cv::Exception& e_cuda) {
@@ -239,7 +205,7 @@ HybridVisionEngine::HybridVisionEngine()
                           << std::endl;
             }
             if (!cuda_ready) {
-#if defined(__aarch64__) || defined(__linux__)
+#if defined(__aarch64__) || defined(__linux__) || defined(__APPLE__)
                 m_yoloNet.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
                 m_yoloNet.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
 #else
@@ -252,7 +218,13 @@ HybridVisionEngine::HybridVisionEngine()
                 // Already probed and confirmed above; nothing further to validate.
             } else try {
                 probe_forward();
-                std::cout << "[VISION INIT] Successfully loaded YOLO11s ONNX model." << std::endl;
+#if defined(__aarch64__) || defined(__linux__) || defined(__APPLE__)
+                m_yoloAccelerated = false;
+                std::cout << "[VISION INIT] Successfully loaded YOLO11s ONNX model (CPU)." << std::endl;
+#else
+                m_yoloAccelerated = true;
+                std::cout << "[VISION INIT] Successfully loaded YOLO11s ONNX model (NPU)." << std::endl;
+#endif
             } catch (const cv::Exception& e) {
                 std::cerr << "[VISION INIT] Preferred DNN target was rejected at forward time ("
                           << e.what() << ")." << std::endl;
@@ -262,6 +234,7 @@ HybridVisionEngine::HybridVisionEngine()
                 m_yoloNet.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
                 try {
                     probe_forward();
+                    m_yoloAccelerated = false;
                     std::cout << "[VISION INIT] Successfully loaded YOLO11s ONNX model (CPU)."
                               << std::endl;
                 } catch (const cv::Exception& e2) {
@@ -271,6 +244,7 @@ HybridVisionEngine::HybridVisionEngine()
                               << e2.what() << "). Detection will run HOG/Haar only, which is a "
                               << "large capability loss." << std::endl;
                     m_yoloLoaded = false;
+                    m_yoloAccelerated = false;
                 }
             }
         } else {
@@ -291,7 +265,22 @@ HybridVisionEngine::HybridVisionEngine()
 // detections appended to outDetections. See HybridVisionEngine.h for why this exists as its own
 // method rather than being duplicated at both call sites.
 void HybridVisionEngine::RunYoloOnRegion(cv::Mat& frame, const cv::Rect& roi, std::vector<HybridDetection>& outDetections) {
-    cv::Mat crop = frame(roi);
+    cv::Mat rawCrop = frame(roi);
+    if (rawCrop.empty()) return;
+
+    // Aspect-preserving 416x416 letterbox (matching gpu_detector._letterbox)
+    constexpr int kInputSize = 416;
+    static_assert(kInputSize == Safety::MODEL_INPUT_SIZE, "Safety::MODEL_INPUT_SIZE must stay synced with 416");
+    float lbScale = (std::min)((float)kInputSize / (float)rawCrop.cols, (float)kInputSize / (float)rawCrop.rows);
+    int nw = (std::max)(1, (int)std::lround(rawCrop.cols * lbScale));
+    int nh = (std::max)(1, (int)std::lround(rawCrop.rows * lbScale));
+    int dx = (kInputSize - nw) / 2;
+    int dy = (kInputSize - nh) / 2;
+
+    cv::Mat resized;
+    cv::resize(rawCrop, resized, cv::Size(nw, nh), 0, 0, cv::INTER_LINEAR);
+    cv::Mat crop(kInputSize, kInputSize, CV_8UC3, cv::Scalar(114, 114, 114));
+    resized.copyTo(crop(cv::Rect(dx, dy, nw, nh)));
 
     cv::Mat blob = cv::dnn::blobFromImage(crop, 1/255.0, cv::Size(416, 416), cv::Scalar(0,0,0), true, false);
     m_yoloNet.setInput(blob);
@@ -307,21 +296,14 @@ void HybridVisionEngine::RunYoloOnRegion(cv::Mat& frame, const cv::Rect& roi, st
 
                 const int numClasses = transposed.cols - 4;
 
-                // Collect candidates first so class-aware NMS can run over the whole region.
-                // BUG-32 fix: the previous code pushed every raw candidate straight into the
-                // output and relied on a hand-rolled O(n^2) IoU/containment merge further down
-                // that also *overwrote the label* of the surviving box with whichever candidate
-                // happened to be larger. With 8400 proposals per region that is both quadratic
-                // and semantically wrong (a "person" box could be relabelled "bus"). Use
-                // OpenCV's batched NMS instead.
                 std::vector<cv::Rect> candBoxes;
+                std::vector<cv::Rect> classAwareNmsBoxes;
                 std::vector<float> candScores;
                 std::vector<int> candClassIds;
+                const int maxOffsetStride = (std::max)(frame.cols, frame.rows) + 128;
 
                 float* data = (float*)transposed.data;
                 for (int j = 0; j < transposed.rows; ++j, data += transposed.cols) {
-                    // Scan the class scores directly rather than allocating a cv::Mat row
-                    // and calling minMaxLoc 8400 times per region.
                     int bestClass = -1;
                     float bestScore = 0.0f;
                     for (int c = 0; c < numClasses; ++c) {
@@ -330,21 +312,27 @@ void HybridVisionEngine::RunYoloOnRegion(cv::Mat& frame, const cv::Rect& roi, st
                     }
 
                     if (bestScore > Safety::YOLO_CONFIDENCE_THRESHOLD && bestClass >= 0) {
-                        // Model input is a letterbox-free resize of the region to 416x416,
-                        // so normalise by the input size and rescale onto the ROI.
-                        float cx = data[0] / 416.0f;
-                        float cy = data[1] / 416.0f;
-                        float w  = data[2] / 416.0f;
-                        float h  = data[3] / 416.0f;
+                        // Undo 416x416 letterbox padding and scale back onto ROI/frame coordinates.
+                        float x1f = ((data[0] - data[2] * 0.5f - (float)dx) / lbScale) + (float)roi.x;
+                        float y1f = ((data[1] - data[3] * 0.5f - (float)dy) / lbScale) + (float)roi.y;
+                        float x2f = ((data[0] + data[2] * 0.5f - (float)dx) / lbScale) + (float)roi.x;
+                        float y2f = ((data[1] + data[3] * 0.5f - (float)dy) / lbScale) + (float)roi.y;
 
-                        int centerX = (int)(cx * roi.width) + roi.x;
-                        int centerY = (int)(cy * roi.height) + roi.y;
-                        int width   = (int)(w * roi.width);
-                        int height  = (int)(h * roi.height);
-                        int left    = centerX - width / 2;
-                        int top     = centerY - height / 2;
+                        int left   = (int)std::floor((std::max)(0.0f, x1f));
+                        int top    = (int)std::floor((std::max)(0.0f, y1f));
+                        int right  = (int)std::ceil((std::min)((float)frame.cols, x2f));
+                        int bottom = (int)std::ceil((std::min)((float)frame.rows, y2f));
+                        if (right - left <= 1 || bottom - top <= 1) continue;
 
-                        candBoxes.push_back(cv::Rect(left, top, width, height));
+                        cv::Rect rawRect(left, top, right - left, bottom - top);
+                        candBoxes.push_back(rawRect);
+                        // Offset by class ID * stride so OpenCV NMS runs per-class cleanly
+                        classAwareNmsBoxes.push_back(cv::Rect(
+                            left + bestClass * maxOffsetStride,
+                            top + bestClass * maxOffsetStride,
+                            rawRect.width,
+                            rawRect.height
+                        ));
                         candScores.push_back(bestScore);
                         candClassIds.push_back(bestClass);
                     }
@@ -352,7 +340,7 @@ void HybridVisionEngine::RunYoloOnRegion(cv::Mat& frame, const cv::Rect& roi, st
 
                 std::vector<int> keep;
                 if (!candBoxes.empty()) {
-                    cv::dnn::NMSBoxes(candBoxes, candScores,
+                    cv::dnn::NMSBoxes(classAwareNmsBoxes, candScores,
                                       Safety::YOLO_CONFIDENCE_THRESHOLD,
                                       Safety::YOLO_NMS_IOU_THRESHOLD, keep);
                 }
@@ -392,8 +380,11 @@ std::vector<HybridDetection> HybridVisionEngine::DetectFrame(cv::Mat& frame, boo
     // In production, read from /dev/ttyUSB0 or COM3:
     // if (hardware_serial.available()) { hardwareDepthZ = hardware_serial.read(); hardwareDepthAvailable = true; }
 
-    // 1. Foveated AI Inference (Feature 23: Run YOLO only on MOG2 motion crops)
-    if (m_yoloLoaded && enableMOG2Motion) {
+    // Feature 23: Foveated AI Inference (MOG2 motion crops + periodic full-frame scan)
+    // 1. Accelerated GPU runs full-frame YOLO directly every frame; CPU runs MOG2 + burst full-frame
+    if (m_yoloLoaded && m_yoloAccelerated) {
+        RunYoloOnRegion(frame, cv::Rect(0, 0, frame.cols, frame.rows), rawDetections);
+    } else if (m_yoloLoaded && enableMOG2Motion) {
         cv::Mat fgMask, kernel;
         m_mog2->apply(denoised, fgMask, 0.001);
         kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(11, 11));
@@ -419,17 +410,10 @@ std::vector<HybridDetection> HybridVisionEngine::DetectFrame(cv::Mat& frame, boo
             RunYoloOnRegion(frame, roi, rawDetections);
         }
 
-        // Deep-scan fix: MOG2 can only ever flag *moving* foreground, so a stationary hazard
-        // already in view when the background model converges (history=500 frames, ~16s at
-        // 30fps) — a pole, a parked car, a closed door, furniture — stops registering as motion
-        // and becomes invisible to the loop above for as long as it stays in place. The
-        // HOG/Haar `else` branch below is the only other detector in this function, and it is
-        // unreachable here: it only runs when this outer `if` is false, which in production
-        // never happens (BlindAssistant_Headless.cpp and BlindAssistant_VC.cpp always call
-        // DetectFrame with enableMOG2Motion=true). A full-frame (not motion-cropped) YOLO pass
-        // every FULL_FRAME_SAFETY_SCAN_INTERVAL_FRAMES frames closes that gap at bounded,
-        // predictable extra cost instead of leaving stationary obstacles permanently unseen.
-        if (m_frameCounter % Safety::FULL_FRAME_SAFETY_SCAN_INTERVAL_FRAMES == 0) {
+        // Burst full-frame scan for MIN_HITS_TO_CONFIRM consecutive frames so stationary
+        // obstacles actually confirm instead of being dropped after 5 missed frames.
+        const int periodicPhase = (m_frameCounter - 1) % Safety::FULL_FRAME_SAFETY_SCAN_INTERVAL_FRAMES;
+        if (m_frameCounter <= Safety::MIN_HITS_TO_CONFIRM || periodicPhase < Safety::MIN_HITS_TO_CONFIRM) {
             RunYoloOnRegion(frame, cv::Rect(0, 0, frame.cols, frame.rows), rawDetections);
         }
     } else {
@@ -469,35 +453,40 @@ std::vector<HybridDetection> HybridVisionEngine::DetectFrame(cv::Mat& frame, boo
         }
     }
 
-    // 2A. Feature 26: Topographical Segmentation (FloodFill)
-    cv::Mat hsv;
-    cv::cvtColor(frame, hsv, cv::COLOR_BGR2HSV);
-    cv::Mat topoMask = cv::Mat::zeros(hsv.rows + 2, hsv.cols + 2, CV_8UC1);
-    cv::Point seed(frame.cols / 2, frame.rows - 10);
-    cv::floodFill(hsv, topoMask, seed, cv::Scalar(255, 255, 255), 0, cv::Scalar(10, 30, 30), cv::Scalar(10, 30, 30), 4 | (255 << 8) | cv::FLOODFILL_MASK_ONLY);
-    
-    // Feature 26 logic: If the path is heavily obscured by mud/water, this mask area drops drastically.
-    int floorArea = cv::countNonZero(topoMask);
-    int totalArea = frame.cols * frame.rows;
-    if ((float)floorArea / totalArea < 0.10f) {
-        rawDetections.push_back({ cv::Rect(0, frame.rows/2, frame.cols, frame.rows/2), "Path Obscured", 0.90f, true });
-    }
+    // Feature 26: Topographical Surface Segmentation & Feature 27: Negative Obstacle Detection
+    // 2A & 2B. Heuristic ground FloodFill/Sobel alerts (opt-in via ENABLE_HEURISTIC_GROUND_ALERTS=1;
+    // disabled by default to prevent false STOP alarms on patterned flooring/curb shadows).
+    const char* heuristicEnv = std::getenv("ENABLE_HEURISTIC_GROUND_ALERTS");
+    const bool enableGroundHeuristics = (heuristicEnv != nullptr && std::string(heuristicEnv) == "1");
+    if (enableGroundHeuristics) {
+        cv::Mat hsv;
+        cv::cvtColor(frame, hsv, cv::COLOR_BGR2HSV);
+        cv::Mat topoMask = cv::Mat::zeros(hsv.rows + 2, hsv.cols + 2, CV_8UC1);
+        cv::Point seed(frame.cols / 2, frame.rows - 10);
+        cv::floodFill(hsv, topoMask, seed, cv::Scalar(255, 255, 255), 0, cv::Scalar(10, 30, 30), cv::Scalar(10, 30, 30), 4 | (255 << 8) | cv::FLOODFILL_MASK_ONLY);
 
-    // 2B. Feature 27: Negative Obstacle Detection (Sobel Y-Gradient)
-    cv::Mat gray_for_drops, gradY;
-    cv::cvtColor(frame, gray_for_drops, cv::COLOR_BGR2GRAY);
-    cv::Sobel(gray_for_drops, gradY, CV_16S, 0, 1, 3);
-    cv::Mat absGradY;
-    cv::convertScaleAbs(gradY, absGradY);
-    cv::Mat dropMask;
-    cv::threshold(absGradY, dropMask, 100, 255, cv::THRESH_BINARY);
-    std::vector<std::vector<cv::Point>> dropContours;
-    cv::findContours(dropMask, dropContours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-    for (const auto& cnt : dropContours) {
-        if (cv::contourArea(cnt) > 2000.0) {
-            cv::Rect dropRect = cv::boundingRect(cnt);
-            if (dropRect.y > frame.rows / 2) {
-                rawDetections.push_back({ dropRect, "Negative Obstacle (Drop-off)", 0.85f, true });
+        int floorArea = cv::countNonZero(topoMask);
+        int totalArea = frame.cols * frame.rows;
+        if ((float)floorArea / totalArea < 0.10f) {
+            rawDetections.push_back({ cv::Rect(0, frame.rows/2, frame.cols, frame.rows/2), "Path Obscured", 0.90f, true });
+        }
+
+        // Feature 27: Negative Obstacle Detection (Sobel Y-gradient drop-off contour scan)
+        cv::Mat gray_for_drops, gradY;
+        cv::cvtColor(frame, gray_for_drops, cv::COLOR_BGR2GRAY);
+        cv::Sobel(gray_for_drops, gradY, CV_16S, 0, 1, 3);
+        cv::Mat absGradY;
+        cv::convertScaleAbs(gradY, absGradY);
+        cv::Mat dropMask;
+        cv::threshold(absGradY, dropMask, 100, 255, cv::THRESH_BINARY);
+        std::vector<std::vector<cv::Point>> dropContours;
+        cv::findContours(dropMask, dropContours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+        for (const auto& cnt : dropContours) {
+            if (cv::contourArea(cnt) > 2000.0) {
+                cv::Rect dropRect = cv::boundingRect(cnt);
+                if (dropRect.y > frame.rows / 2) {
+                    rawDetections.push_back({ dropRect, "Negative Obstacle (Drop-off)", 0.85f, true });
+                }
             }
         }
     }
@@ -520,9 +509,9 @@ std::vector<HybridDetection> HybridVisionEngine::DetectFrame(cv::Mat& frame, boo
                 float aspect = (float)det.bbox.height / (float)std::max(1, det.bbox.width);
                 float assumedHeight = (aspect < 2.0f) ? 1.2f : 1.7f;
                 estimatedDepthZ = (m_focalLength * assumedHeight) / (float)std::max(1, det.bbox.height);
-            } else if (det.label.find("door") != std::string::npos) {
+            } else if (det.label == "door" || det.label == "doorway") {
                 estimatedDepthZ = (m_focalLength * 2.1f) / (float)std::max(1, det.bbox.height);
-            } else if (det.label.find("car") != std::string::npos) {
+            } else if (det.label == "car" || det.label == "bus" || det.label == "truck") {
                 estimatedDepthZ = (m_focalLength * 1.5f) / (float)std::max(1, det.bbox.height);
             } else {
                 if (det.bbox.height > 100) estimatedDepthZ = 1.5f;
