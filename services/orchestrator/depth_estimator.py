@@ -37,10 +37,12 @@ warning — treats `depth_m` as metres.
 """
 
 import os
+import sys
 
 import cv2
 import numpy as np
 from env_config import env_bool, env_float, env_int   # CFG-01
+from safety_contract import DEFAULT_FOCAL_LENGTH_PX, evaluate_threat
 
 try:
     import onnxruntime as ort
@@ -118,15 +120,18 @@ class DepthEstimator:
 
         available = ort.get_available_providers()
         if providers is None:
-            providers = (["CUDAExecutionProvider"] if "CUDAExecutionProvider" in available else [])
-            providers.append("CPUExecutionProvider")
+            if "CUDAExecutionProvider" in available:
+                providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+            elif sys.platform == "darwin" and "CoreMLExecutionProvider" in available:
+                providers = ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+            else:
+                providers = ["CPUExecutionProvider"]
 
         self.session = ort.InferenceSession(model_path, providers=providers)
         self.providers = self.session.get_providers()
 
-        # Same lesson as GPU-01: `get_providers()` lists what was registered, not what actually
-        # ran. Prove it, or a silent CPU fallback turns an 11 ms stage into a budget-eating one.
         self.on_gpu = False
+        self.on_coreml = False
         if "CUDAExecutionProvider" in self.providers:
             probe = np.zeros((1, 3, DEPTH_INPUT_SIZE, DEPTH_INPUT_SIZE), dtype=np.float32)
             try:
@@ -138,13 +143,24 @@ class DepthEstimator:
                 self.session = ort.InferenceSession(model_path,
                                                     providers=["CPUExecutionProvider"])
                 self.providers = self.session.get_providers()
+        elif "CoreMLExecutionProvider" in self.providers:
+            probe = np.zeros((1, 3, DEPTH_INPUT_SIZE, DEPTH_INPUT_SIZE), dtype=np.float32)
+            try:
+                self.session.run(None, {self.session.get_inputs()[0].name: probe})
+                self.on_coreml = True
+            except Exception as e:
+                print(f"[DEPTH] CoreML probe failed ({type(e).__name__}: {str(e)[:140]}). Rebuilding on CPU.")
+                self.session = ort.InferenceSession(model_path,
+                                                    providers=["CPUExecutionProvider"])
+                self.providers = self.session.get_providers()
 
         self._inp = self.session.get_inputs()[0].name
         self.last_inference_ms = 0.0
         self.scale_k: "float | None" = None      # Z = scale_k / disparity, when calibrated
+        self._calib_stale_frames = 0
         print(f"[DEPTH] Depth Anything V2 Small on {self.providers[0]} "
               f"at {DEPTH_INPUT_SIZE}x{DEPTH_INPUT_SIZE}"
-              f"{'' if self.on_gpu else ' (CPU — expect ~5x the latency)'}")
+              f"{'' if (self.on_gpu or self.on_coreml) else ' (CPU — expect ~5x the latency)'}")
 
     # -- inference ---------------------------------------------------------------------------
 
@@ -175,11 +191,11 @@ class DepthEstimator:
         for det in detections:
             if not det.get("depth_from_real_intrinsics"):
                 continue
+            if det.get("depth_from_assumed_height"):
+                continue
             z = det.get("depth_m")
             if not isinstance(z, (int, float)) or z <= 0.2 or z > 30.0:
                 continue
-            # Map the box into disparity-map coordinates and sample its middle, avoiding the
-            # border pixels where the box overlaps background.
             x0 = int((det.get("x", 0) + det.get("width", 0) * 0.3) / max(1, frame_w) * dw)
             x1 = int((det.get("x", 0) + det.get("width", 0) * 0.7) / max(1, frame_w) * dw)
             y0 = int((det.get("y", 0) + det.get("height", 0) * 0.3) / max(1, frame_h) * dh)
@@ -196,22 +212,21 @@ class DepthEstimator:
                 samples.append(z * v)
 
         if not samples:
+            self._calib_stale_frames += 1
+            if self._calib_stale_frames >= 10:
+                self.scale_k = None
             return False
-        # Median over objects: one mis-sized box (a truncated person at the frame edge) should not
-        # rescale the whole map.
+        self._calib_stale_frames = 0
         self.scale_k = float(np.median(samples))
         return True
 
     # -- obstacles ---------------------------------------------------------------------------
 
     def find_obstacles(self, disparity: np.ndarray, frame_w: int, frame_h: int,
-                       existing=(), max_obstacles: int = 3) -> list:
-        """Near blobs in the walking corridor that YOLO did not already name.
-
-        Returns detection dicts in the SAME shape `gpu_detector` produces, so everything
-        downstream — hazard sorting, the Julia dispatch, the spoken warning, the box overlay —
-        consumes them with no special casing.
-        """
+                       existing=(), max_obstacles: int = 3,
+                       focal_x: float = DEFAULT_FOCAL_LENGTH_PX,
+                       principal_x: "float | None" = None) -> list:
+        """Near blobs in the walking corridor that YOLO did not already name."""
         dh, dw = disparity.shape[:2]
         cx0, cx1 = int(CORRIDOR_X[0] * dw), int(CORRIDOR_X[1] * dw)
         cy0, cy1 = int(CORRIDOR_Y[0] * dh), int(CORRIDOR_Y[1] * dh)
@@ -219,27 +234,21 @@ class DepthEstimator:
         if corridor.size == 0:
             return []
 
-        # "Near" is relative to this frame's own corridor, not an absolute value: the model's
-        # scale drifts frame to frame, so a fixed threshold would flicker on and off.
         corridor_median = float(np.median(corridor))
         if corridor_median <= 1e-3:
             return []
-        # Is there anything meaningfully near at all? p99 rather than max, so one hot pixel of
-        # model noise cannot open the gate on its own.
         nearest = float(np.percentile(corridor, NEAR_PERCENTILE))
         if (nearest / corridor_median) < NEAR_RATIO:
-            # An empty corridor or a flat far wall. Silence here is the difference between a
-            # warning and a running commentary.
             return []
-        # Select by ratio, NOT by percentile — this is what lets a small-but-close object through.
         threshold = corridor_median * NEAR_RATIO
         mask = (corridor >= threshold).astype(np.uint8)
-        # Close small holes so one obstacle is one blob rather than a constellation.
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
 
         n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         min_area = MIN_BLOB_FRACTION * corridor.size
         sx, sy = frame_w / float(dw), frame_h / float(dh)
+        lens_cx = principal_x if principal_x is not None else (frame_w * 0.5)
+        fx = focal_x if focal_x > 0 else DEFAULT_FOCAL_LENGTH_PX
 
         out = []
         for i in range(1, n):
@@ -249,57 +258,59 @@ class DepthEstimator:
             bx, by = stats[i, cv2.CC_STAT_LEFT], stats[i, cv2.CC_STAT_TOP]
             bw, bh = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT]
             blob = corridor[by:by + bh, bx:bx + bw]
-            if blob.size == 0:
+            blob_mask = (labels[by:by + bh, bx:bx + bw] == i)
+            blob_pixels = blob[blob_mask]
+            if blob_pixels.size == 0:
                 continue
-            # The nearest part of the blob is what you would hit, so take a high percentile.
-            v = float(np.percentile(blob, 90))
-            # Per-blob check as well as the corridor-wide one above: one genuinely close object
-            # raises the corridor's own threshold, and the other blobs it drags along with it are
-            # not themselves close.
+            v = float(np.percentile(blob_pixels, 90))
             if v / corridor_median < NEAR_RATIO:
                 continue
 
-            # Back to full-frame pixels.
             fx0 = int((cx0 + bx) * sx)
             fy0 = int((cy0 + by) * sy)
             fw = int(bw * sx)
             fh = int(bh * sy)
 
-            # Skip anything a YOLO box already covers — the user does not need "obstacle" narrated
-            # on top of "person", and a duplicate box makes the overlay unreadable.
             if _overlaps_any((fx0, fy0, fw, fh), existing, 0.45):
                 continue
 
             depth_m = (self.scale_k / v) if (self.scale_k and v > 1e-3) else None
             if depth_m is not None and depth_m > MAX_OBSTACLE_M:
                 continue
+
+            center_px = fx0 + fw * 0.5
+            if depth_m is not None:
+                lateral_m = float(((center_px - lens_cx) * depth_m) / fx)
+            else:
+                # Angular offset normalized to +-1m reference plane when scale is uncalibrated
+                lateral_m = float((center_px - lens_cx) / max(1.0, frame_w * 0.5))
+
             det = {
                 "id": -1,
+                "track_id": -1,
                 "label": "obstacle",
                 "x": fx0, "y": fy0, "width": fw, "height": fh,
-                # Not a classifier score. Area within the corridor is the only confidence-like
-                # quantity here, and calling it that would overstate what it is.
                 "confidence": float(min(1.0, area / float(corridor.size) * 4.0)),
                 "velocity": (0.0, 0.0, 0.0),
+                "lateral_velocity": 0.0,
+                "speed": 0.0,
                 "time_to_collision": 99.9,
+                "ttc_s": 99.9,
                 "mass": 0.0,
-                "lateral_m": 0.0,
+                "lateral_m": lateral_m,
                 "backend": "depth-anything-v2-small",
                 "source": "depth",
                 "depth_from_real_intrinsics": False,
-                # The flag downstream must honour: with no scale reference in frame this is a
-                # proximity ranking, not a distance.
+                "depth_from_assumed_height": False,
+                "depth_is_trustworthy": depth_m is not None,
                 "depth_is_relative": depth_m is None,
                 "relative_proximity": v,
             }
             if depth_m is not None:
                 det["depth_m"] = float(depth_m)
-                from gpu_detector import evaluate_threat
-                det["hazard_level"] = evaluate_threat(99.9, float(depth_m), 0.0)
+                det["hazard_level"] = evaluate_threat(99.9, float(depth_m), lateral_m)
             else:
                 det["depth_m"] = None
-                # Without metres there is no principled threat level. MEDIUM says "something is
-                # close in your path" without claiming a distance it cannot support.
                 det["hazard_level"] = 1
             out.append(det)
 

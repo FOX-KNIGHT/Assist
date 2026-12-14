@@ -38,11 +38,27 @@ track -> kinematics -> threat chain that produces the detection dicts main.py ac
 """
 
 import os
+import sys
 import time
 
 import cv2
 import numpy as np
 from env_config import env_bool, env_float, env_int   # CFG-01
+from safety_contract import (
+    COCO_CLASSES,
+    DEFAULT_FOCAL_LENGTH_PX,
+    DEFAULT_FRAME_WIDTH,
+    MAX_MISSED_FRAMES,
+    MAX_SPEED_CAP_MPS,
+    MODEL_INPUT_SIZE,
+    TRACK_IOU_THRESHOLD,
+    YOLO_CONFIDENCE_THRESHOLD as _CONTRACT_YOLO_CONF,
+    YOLO_NMS_IOU_THRESHOLD as _CONTRACT_NMS_IOU,
+    estimate_dynamic_mass,
+    evaluate_threat,
+    height_is_known,
+    known_physical_height_m,
+)
 
 try:
     import onnxruntime as ort
@@ -51,140 +67,9 @@ except ImportError:  # pragma: no cover - environment probe
     HAS_ORT = False
 
 
-# --------------------------------------------------------------------------------------------
-# Constants lifted from the C++ core. Changing one here without changing it there reintroduces
-# exactly the cross-engine drift this module exists to avoid.
-# --------------------------------------------------------------------------------------------
-# SafetyConstants.h:14. Overridable because 0.50 is tuned for "don't cry wolf about a distant
-# car", and the head-mounted phone case is the opposite problem: an object close enough to walk
-# into fills much of the frame, is often cut off by the frame edge, and is seen from an angle
-# under-represented in COCO — all of which push confidence DOWN exactly when the object matters
-# most. Lowering to ~0.35 surfaces those at the cost of more false positives. Changing a safety
-# threshold is a judgement call, so it is configuration rather than a new default.
-YOLO_CONFIDENCE_THRESHOLD = env_float("YOLO_CONF_THRESHOLD", 0.50)
-YOLO_NMS_IOU_THRESHOLD = 0.45         # SafetyConstants.h:15
-MAX_MISSED_FRAMES = 5                 # SafetyConstants.h:30
-TRACK_IOU_THRESHOLD = 0.25            # SafetyConstants.h:31
-DEFAULT_FOCAL_LENGTH_PX = 520.0       # SafetyConstants.h:5
-DEFAULT_FRAME_WIDTH = 640.0           # SafetyConstants.h:6
-MODEL_INPUT_SIZE = 416                # HybridVisionEngine.cpp:296
-
-# Speed cap from SafetyConstants.h:57. A monocular depth estimate that jitters by a few pixels
-# produces enormous apparent closing velocities on small boxes; the C++ core caps them and so
-# must this, or Julia gets handed a 900 m/s pedestrian and returns a TTC of nearly zero.
-MAX_SPEED_CAP_MPS = 25.0
-
-COCO_CLASSES = [
-    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
-    "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat",
-    "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack",
-    "umbrella", "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball",
-    "kite", "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket",
-    "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple",
-    "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair",
-    "couch", "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote",
-    "keyboard", "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "book",
-    "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush",
-]
-
-
-def known_physical_height_m(label: str) -> float:
-    """KinematicsEngine.cpp:19-28, substring matching and default included.
-
-    The substring semantics matter and are not incidental: the C++ uses `find(...) != npos`, so
-    "motorbike" matches the "bike" arm and Feature 21's rewritten "two-wheeler" matches nothing
-    and takes the 1.5 default. Reproducing `find` rather than equality keeps the two engines
-    agreeing on labels the Indic adapter invents.
-    """
-    lower = label.lower()
-    if "car" in lower:
-        return 1.4
-    if "truck" in lower:
-        return 2.8
-    if "bus" in lower:
-        return 3.2
-    if "motorcycle" in lower or "bike" in lower:
-        return 1.1
-    if "dog" in lower or "animal" in lower:
-        return 0.6
-    if "overhang" in lower or "branch" in lower:
-        return 0.3
-    if "drop-off" in lower or "pothole" in lower:
-        return 0.1
-    return 1.5  # C++ default, commented there as "Default for person"
-
-
-# HAZARD-01: the labels whose assumed height is a REAL entry above, not the 1.5 m catch-all.
-#
-# Monocular depth is `assumed_height * fy / box_height_px`. For a class in the table that is an
-# estimate; for everything else it is arithmetic on a number nobody chose for that object, and its
-# time-derivative (velocity, and therefore TTC) is worse than useless.
-#
-# Measured on a real desk scene: a toothbrush ~60 px tall is assumed 1.5 m and so read as 11.2 m
-# away. Five pixels of ordinary box jitter on the next frame moved it to 10.4 m — an implied
-# closing speed of 26 m/s, TTC 0.45 s, hazard_level 3 (CRITICAL). The user got
-# "STOP. TOOTHBRUSH AHEAD.", AI confidence collapsed, and the Rust guardian dispatched an SOS.
-# Nothing had moved. The chain is entirely manufactured by dividing by a guessed height.
-#
-# "person" is deliberately in this set: 1.5 m IS the C++ table's entry for a person (the default
-# exists for that class), so a person's depth is as principled as a car's.
-_KNOWN_HEIGHT_LABELS = ("car", "truck", "bus", "motorcycle", "bike", "dog", "animal",
-                        "overhang", "branch", "drop-off", "pothole",
-                        "person", "pedestrian")
-
-
-def height_is_known(label: str) -> bool:
-    """True when `known_physical_height_m` had a real entry for this label, rather than falling
-    through to the catch-all. Substring matching, to match the C++ `find()` semantics."""
-    lower = (label or "").lower()
-    return any(k in lower for k in _KNOWN_HEIGHT_LABELS)
-
-
-def estimate_dynamic_mass(label: str) -> float:
-    """KinematicsEngine.cpp:73-83. 0.0 means unknown — main.py passes it to Julia as
-    'estimate it from bbox volume' (see its A2 comment at the TTC dispatch)."""
-    lower = label.lower()
-    if "car" in lower:
-        return 1500.0
-    if "truck" in lower:
-        return 3000.0
-    if "bus" in lower:
-        return 5000.0
-    if "motorcycle" in lower or "bike" in lower:
-        return 200.0
-    if "dog" in lower or "animal" in lower:
-        return 20.0
-    if "person" in lower or "pedestrian" in lower:
-        return 75.0
-    return 0.0
-
-
-def evaluate_threat(ttc: float, depth_z: float, lateral_x: float,
-                   depth_is_trustworthy: bool = True) -> int:
-    """KalmanTracker.cpp:20-31. Returns the ThreatLevel enum's integer value.
-
-    ThreatLevel is LOW=0, MEDIUM=1, HIGH=2, CRITICAL=3 (KalmanTracker.h:12-17). main.py tests
-    `hazard_level >= 3`, i.e. CRITICAL only — getting this scale wrong by one silently changes
-    how much traffic reaches the Julia physics dispatch.
-    """
-    # HAZARD-01: both escalation rules below are driven by TTC, and TTC is depth divided by the
-    # rate of change of depth. When the depth came from a GUESSED object height, both terms are
-    # fiction and their quotient is confident fiction. Such a detection is capped at MEDIUM —
-    # still spoken, still shown, still on the map, but it cannot trigger a STOP or an SOS.
-    #
-    # This is the same rule DEPTH-01 applies to intrinsics: a number the system cannot support is
-    # not allowed to drive a safety decision. It does NOT silence anything — it stops an unknown
-    # object from claiming a certainty the sensor never had.
-    if not depth_is_trustworthy:
-        return 1 if abs(lateral_x) <= 0.75 else 0
-
-    if ttc <= 1.5 and abs(lateral_x) <= 0.6:
-        return 3   # CRITICAL
-    if ttc <= 3.0 and abs(lateral_x) <= 0.85:
-        return 2   # HIGH
-    if depth_z <= 2.2 and abs(lateral_x) <= 0.75:
-        return 1   # MEDIUM
-    return 0       # LOW
+# Contract constants remain overridable via environment configuration.
+YOLO_CONFIDENCE_THRESHOLD = env_float("YOLO_CONF_THRESHOLD", _CONTRACT_YOLO_CONF)
+YOLO_NMS_IOU_THRESHOLD = env_float("YOLO_NMS_IOU_THRESHOLD", _CONTRACT_NMS_IOU)
 
 
 def _iou(a, b) -> float:
@@ -312,6 +197,8 @@ class GpuVisionEngine:
             providers = []
             if "CUDAExecutionProvider" in available:
                 providers.append("CUDAExecutionProvider")
+            elif sys.platform == "darwin" and "CoreMLExecutionProvider" in available:
+                providers.append("CoreMLExecutionProvider")
             providers.append("CPUExecutionProvider")
 
         opts = ort.SessionOptions()
@@ -319,14 +206,8 @@ class GpuVisionEngine:
         self.session = ort.InferenceSession(model_path, sess_options=opts, providers=providers)
         self.providers = self.session.get_providers()
 
-        # `get_providers()` is NOT proof the GPU is running the graph. When a CUDA kernel fails to
-        # initialise — a cuDNN version ORT's frontend cannot drive is the usual cause — ORT logs
-        # "EP Error ... Falling back to CPUExecutionProvider and retrying", silently rebuilds the
-        # session on CPU, and *still* lists CUDAExecutionProvider here. Observed on this machine
-        # with cuDNN 9.25 against ORT 1.22. Reporting "on GPU" off that list would recreate the
-        # exact silent-degradation bug this module was written to eliminate, so prove it with a
-        # real inference instead of trusting the advertised list.
         self.on_gpu = False
+        self.on_coreml = False
         if "CUDAExecutionProvider" in self.providers:
             probe = np.zeros((1, 3, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE), dtype=np.float32)
             try:
@@ -338,15 +219,27 @@ class GpuVisionEngine:
                 self.session = ort.InferenceSession(model_path, sess_options=opts,
                                                     providers=["CPUExecutionProvider"])
                 self.providers = self.session.get_providers()
+        elif "CoreMLExecutionProvider" in self.providers:
+            probe = np.zeros((1, 3, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE), dtype=np.float32)
+            try:
+                self.session.run(None, {self.session.get_inputs()[0].name: probe})
+                self.on_coreml = True
+            except Exception as pe:
+                print(f"[GPU_VISION] CoreML provider registered but failed probe "
+                      f"({type(pe).__name__}: {str(pe)[:160]}). Rebuilding on CPU.")
+                self.session = ort.InferenceSession(model_path, sess_options=opts,
+                                                    providers=["CPUExecutionProvider"])
+                self.providers = self.session.get_providers()
 
-        if not self.on_gpu:
-            # Loud, because a silent CPU fallback here is worth ~10x and is the whole point of
-            # this module. It still runs — a degraded detector beats no detector — but nobody
-            # should have to guess which one they got.
-            print(f"[GPU_VISION] WARNING: CUDA provider unavailable, running on CPU. "
-                  f"Available providers: {available}")
-        else:
+        if self.on_gpu:
             print(f"[GPU_VISION] YOLO11s on CUDAExecutionProvider. Providers: {self.providers}")
+        elif self.on_coreml:
+            print(f"[GPU_VISION] YOLO11s on CoreMLExecutionProvider (Apple Neural Engine / Metal). Providers: {self.providers}")
+        else:
+            print(f"[GPU_VISION] WARNING: Hardware acceleration unavailable, running on CPU. "
+                  f"Available providers: {available}")
+
+        self.privacy_mode = env_bool("PRIVACY_MODE", False)
 
         self._inp = self.session.get_inputs()[0].name
 
@@ -425,10 +318,17 @@ class GpuVisionEngine:
 
         # YOLOv8/v11 ONNX export is (1, 4+nc, anchors); transpose to per-anchor rows.
         pred = np.squeeze(out, 0)
-        if pred.shape[0] < pred.shape[1]:
+        if pred.ndim == 1:
+            pred = pred[None, :]
+        expected_cols = 4 + len(COCO_CLASSES)
+        if pred.shape[0] == expected_cols and pred.shape[1] != expected_cols:
+            pred = pred.transpose()
+        elif pred.shape[0] < pred.shape[1]:
             pred = pred.transpose()
 
         scores_all = pred[:, 4:]
+        if scores_all.shape[1] == 0:
+            return []
         class_ids = scores_all.argmax(axis=1)
         confidences = scores_all[np.arange(scores_all.shape[0]), class_ids]
         keep = confidences >= YOLO_CONFIDENCE_THRESHOLD
@@ -445,7 +345,14 @@ class GpuVisionEngine:
         h = bh / scale
 
         boxes = np.stack([x, y, w, h], axis=1)
-        idx = cv2.dnn.NMSBoxes(boxes.tolist(), confidences.tolist(),
+        # Class-aware batched NMS: offset each box by cid * stride so cross-class overlapping
+        # detections (e.g. a person in front of a car) do not suppress each other.
+        max_stride = max(frame.shape[0], frame.shape[1]) + 128
+        offsets = class_ids.astype(np.float32) * float(max_stride)
+        nms_boxes = boxes.copy()
+        nms_boxes[:, 0] += offsets
+        nms_boxes[:, 1] += offsets
+        idx = cv2.dnn.NMSBoxes(nms_boxes.tolist(), confidences.tolist(),
                                YOLO_CONFIDENCE_THRESHOLD, YOLO_NMS_IOU_THRESHOLD)
         if len(idx) == 0:
             return []
@@ -455,50 +362,55 @@ class GpuVisionEngine:
         dets = []
         for i in idx:
             bx, by, bwi, bhi = boxes[i]
-            # Clamp to the frame: a box running off the edge yields a truncated height, and the
-            # pinhole depth divides by that height. An uncorrected 3px sliver at the frame edge
-            # reads as a car 240 m away, which is wrong in the safe-looking direction.
-            bx, by = max(0.0, bx), max(0.0, by)
-            bwi = min(bwi, fw - bx)
-            bhi = min(bhi, fh - by)
-            if bwi <= 1 or bhi <= 1:
+            # Clamp to the frame edges cleanly by computing clamped (x1, y1, x2, y2) before
+            # width/height so left/top clamping never shifts right/bottom outwards.
+            x1 = max(0.0, float(bx))
+            y1 = max(0.0, float(by))
+            x2 = min(float(fw), float(bx) + float(bwi))
+            y2 = min(float(fh), float(by) + float(bhi))
+            c_w, c_h = x2 - x1, y2 - y1
+            if c_w <= 1 or c_h <= 1:
                 continue
             cid = int(class_ids[i])
             dets.append({
-                "bbox": (int(bx), int(by), int(bwi), int(bhi)),
+                "bbox": (int(x1), int(y1), int(c_w), int(c_h)),
                 "label": COCO_CLASSES[cid] if cid < len(COCO_CLASSES) else f"class_{cid}",
                 "confidence": float(confidences[i]),
             })
         return dets
 
+    def set_privacy_mode(self, enabled: bool) -> None:
+        self.privacy_mode = bool(enabled)
+
     # -- tracking ----------------------------------------------------------------------------
 
-    def _associate(self, dets, t: float):
-        """Greedy IoU association using the C++ tracker's constants.
-
-        Not a Kalman filter — the C++ KalmanTracker's 7-state filter stays where it is. What this
-        must reproduce is *stable track ids across frames*, because main.py keys epistemic
-        uncertainty (Feature 103) off `track_id` and forward-predicts depth off `velocity`. Ids
-        that churn every frame would make both silently useless rather than visibly broken.
-        """
+    def _associate(self, dets, t: float, dt_fallback: float = 0.033):
+        """Strictly 1-to-1 greedy IoU association across frames."""
         for tr in self._tracks:
             tr.missed += 1
 
-        unmatched = []
-        for det in dets:
-            best, best_iou = None, TRACK_IOU_THRESHOLD
-            for tr in self._tracks:
+        candidates = []
+        for di, det in enumerate(dets):
+            for ti, tr in enumerate(self._tracks):
                 if tr.label != det["label"]:
                     continue
                 score = _iou(det["bbox"], tr.bbox)
-                if score > best_iou:
-                    best, best_iou = tr, score
-            if best is None:
-                unmatched.append(det)
-            else:
-                self._update_track(best, det, t)
+                if score > TRACK_IOU_THRESHOLD:
+                    candidates.append((score, di, ti))
 
-        for det in unmatched:
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        matched_dets = set()
+        matched_tracks = set()
+        for _score, di, ti in candidates:
+            if di in matched_dets or ti in matched_tracks:
+                continue
+            matched_dets.add(di)
+            matched_tracks.add(ti)
+            self._update_track(self._tracks[ti], dets[di], t, dt_fallback=dt_fallback)
+
+        for di, det in enumerate(dets):
+            if di in matched_dets:
+                continue
             tr = _Track(self._next_id, det["bbox"], det["label"], det["confidence"], t)
             self._next_id += 1
             self._measure(tr, first=True, frame_width=self._frame_w)
@@ -507,18 +419,20 @@ class GpuVisionEngine:
         self._tracks = [tr for tr in self._tracks if tr.missed <= MAX_MISSED_FRAMES]
 
     def set_intrinsics(self, fx: float, fy: float, cx: float, frame_width: int) -> None:
-        """Adopt the camera's real intrinsics, already rescaled to the frame being processed.
-
-        Idempotent and cheap — the caller may hand the same values in on every frame. Logs once
-        on change so the switch from the fallback constant is visible in the boot log rather than
-        being something you have to infer from distances looking different.
-        """
+        """Adopt the camera's real intrinsics and invalidate cached monocular scale."""
         if fy <= 0 or fx <= 0:
             return
-        if self.intrinsics_are_real and abs(fy - self.focal_y) < 1e-6:
+        if (
+            self.intrinsics_are_real
+            and abs(fy - self.focal_y) < 1e-6
+            and abs(fx - self.focal_x) < 1e-6
+            and (self.principal_x is not None and abs(cx - self.principal_x) < 1e-6)
+        ):
             return
         self.focal_x, self.focal_y, self.principal_x = float(fx), float(fy), float(cx)
         self.intrinsics_are_real = True
+        if self.depth is not None:
+            self.depth.scale_k = None
         print(f"[GPU_VISION] Real intrinsics adopted: fx={fx:.2f} fy={fy:.2f} cx={cx:.2f} "
               f"at {frame_width}px wide (was the {DEFAULT_FOCAL_LENGTH_PX:.0f} px fallback — "
               f"every depth and TTC before this point was scaled by "
@@ -549,8 +463,12 @@ class GpuVisionEngine:
         tr.velocity_z = float(np.clip(vz, -MAX_SPEED_CAP_MPS, MAX_SPEED_CAP_MPS))
         tr.velocity_x = float(np.clip(vx, -MAX_SPEED_CAP_MPS, MAX_SPEED_CAP_MPS))
 
-    def _update_track(self, tr: _Track, det, t: float):
-        dt = max(0.0, t - tr.last_t)
+    def _update_track(self, tr: _Track, det, t: float, dt_fallback: float = 0.033):
+        elapsed = t - tr.last_t
+        if elapsed < 0.005 and 0.005 <= dt_fallback <= 0.5:
+            dt = dt_fallback
+        else:
+            dt = max(0.005, min(0.5, elapsed))
         tr.bbox = det["bbox"]
         tr.confidence = det["confidence"]
         tr.missed = 0
@@ -561,11 +479,7 @@ class GpuVisionEngine:
     # -- public contract ---------------------------------------------------------------------
 
     def process_frame(self, data: bytes, latency: float = 0.033):
-        """Returns `(detections, frame_bytes)` — the same 2-tuple the C++ wrapper returns.
-
-        `latency` is accepted for signature compatibility with the C++ wrapper; timing here comes
-        from the wall clock between calls, which is what the velocity estimate actually needs.
-        """
+        """Returns `(detections, frame_bytes)` matching the C++ wrapper schema."""
         frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
             return ([], data)
@@ -575,15 +489,14 @@ class GpuVisionEngine:
 
         now = time.monotonic()
         raw = self._infer(frame)
-        self._associate(raw, now)
+        self._associate(raw, now, dt_fallback=latency)
 
+        backend_name = "CUDA" if self.on_gpu else ("CoreML" if self.on_coreml else "CPU-Fallback")
         out = []
         for tr in self._tracks:
             if tr.missed > 0:
                 continue  # only report tracks seen in this frame
 
-            # KinematicsEngine.cpp:52-61 verbatim, including the 99.9 sentinel that main.py's
-            # Julia dispatch and the C++ both read as "not closing".
             if tr.velocity_z < -0.15 and tr.depth_z > 0.1:
                 ttc = tr.depth_z / abs(tr.velocity_z)
             else:
@@ -591,34 +504,30 @@ class GpuVisionEngine:
 
             x, y, w, h = tr.bbox
             _h_known = height_is_known(tr.label)
+            speed_mps = float(np.hypot(tr.velocity_x, tr.velocity_z))
             out.append({
                 "id": tr.id,
+                "track_id": tr.id,
                 "label": tr.label,
                 "x": int(x), "y": int(y), "width": int(w), "height": int(h),
                 "confidence": float(tr.confidence),
                 "velocity": (float(tr.velocity_x), 0.0, float(tr.velocity_z)),
-                # HAZARD-01: an object whose real height we do not know cannot escalate past
-                # MEDIUM, because both its depth and the velocity derived from it are fiction.
+                "lateral_velocity": float(tr.velocity_x),
+                "speed": speed_mps,
                 "hazard_level": evaluate_threat(ttc, tr.depth_z, tr.lateral_x,
                                                 depth_is_trustworthy=_h_known),
                 "depth_from_assumed_height": not _h_known,
+                "depth_is_trustworthy": _h_known,
+                "depth_is_relative": False,
                 "time_to_collision": float(ttc),
+                "ttc_s": float(ttc),
                 "mass": estimate_dynamic_mass(tr.label),
                 "depth_m": float(tr.depth_z),
                 "lateral_m": float(tr.lateral_x),
-                "backend": "CUDA" if self.on_gpu else "CPU-Fallback",
-                # DEPTH-01: downstream must be able to tell a measured distance from
-                # one derived off the fallback focal length. Same honesty contract as
-                # the session header's own `derived` flag.
+                "backend": backend_name,
                 "depth_from_real_intrinsics": self.intrinsics_are_real,
             })
 
-        # DEPTH-02: add class-agnostic obstacles YOLO has no vocabulary for.
-        #
-        # Cadence-gated and cached between runs: walls and doorframes do not move between two
-        # consecutive frames at 30 fps, so re-running an 11 ms model on every one buys nothing.
-        # Calibration is attempted every time the pass runs, because the scale is affine-invariant
-        # and drifts — a stale k would quietly turn into a wrong distance.
         if self.depth is not None:
             self._depth_frame += 1
             if self._depth_frame % self._depth_every_n == 0:
@@ -626,29 +535,41 @@ class GpuVisionEngine:
                     disparity = self.depth.infer(frame)
                     self.depth.calibrate(disparity, out, frame.shape[1], frame.shape[0])
                     self._depth_obstacles = self.depth.find_obstacles(
-                        disparity, frame.shape[1], frame.shape[0], existing=out)
+                        disparity,
+                        frame.shape[1],
+                        frame.shape[0],
+                        existing=out,
+                        focal_x=self.focal_x,
+                        principal_x=self.principal_x,
+                    )
                 except Exception as e:
                     print(f"[GPU_VISION] Depth pass failed: {type(e).__name__}: {e}")
                     self._depth_obstacles = []
             out = out + self._depth_obstacles
 
-        # UX-06: draw the boxes into the frame the dashboard will render. Returning the input
-        # bytes untouched (what this used to do, and what MockBlindVision does) is why the feed
-        # never showed a single box. Re-encode only when there is something to draw, so an empty
-        # scene costs nothing.
-        if DRAW_DETECTION_BOXES and out:
+        need_blur = self.privacy_mode and any(d.get("label") == "person" for d in out)
+        if (DRAW_DETECTION_BOXES and out) or need_blur:
             try:
                 annotated = frame.copy()
-                draw_detections(annotated, out)
+                if self.privacy_mode:
+                    fh, fw = annotated.shape[:2]
+                    for det in out:
+                        if det.get("label") == "person":
+                            px = max(0, int(det.get("x", 0)))
+                            py = max(0, int(det.get("y", 0)))
+                            pw = min(fw - px, int(det.get("width", 0)))
+                            ph = min(fh - py, int(det.get("height", 0)))
+                            if pw > 2 and ph > 2:
+                                roi = annotated[py:py + ph, px:px + pw]
+                                cv2.GaussianBlur(roi, (51, 51), 0, dst=roi)
+                if DRAW_DETECTION_BOXES and out:
+                    draw_detections(annotated, out)
                 ok, buf = cv2.imencode(".jpg", annotated,
                                        [int(cv2.IMWRITE_JPEG_QUALITY), BOX_JPEG_QUALITY])
                 if ok:
                     return (out, buf.tobytes())
             except Exception as e:
-                # An overlay failure must never cost the caller its detections.
                 print(f"[GPU_VISION] Box overlay failed, sending the raw frame: "
                       f"{type(e).__name__}: {e}")
 
-        # Privacy blur is the C++ core's other job for this return value; the real blur belongs
-        # with the PRIVACY_ON/OFF command path, not on every frame.
         return (out, data)
