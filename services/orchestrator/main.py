@@ -1,6 +1,8 @@
 import os
 from dotenv import load_dotenv
 
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+load_dotenv(os.path.join(_REPO_ROOT, ".env"))
 load_dotenv()
 
 # Required for Python 3.8+ on Windows to load C++ extensions depending on external DLLs.
@@ -29,9 +31,9 @@ def _has_opencv_dll(path):
 
 _opencv_dll_dir = None
 if os.name == 'nt':
-    _repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _repo_root = _REPO_ROOT
     _configured = os.environ.get("OPENCV_DLL_DIR")
-    _bundled = os.path.join(_repo_root, "opencv", "build", "x64", "vc16", "bin")
+    _bundled = os.path.join(_repo_root, "native", "opencv", "build", "x64", "vc16", "bin")
     if _configured and not _has_opencv_dll(_configured):
         print(f"[VISION] OPENCV_DLL_DIR={_configured!r} contains no opencv_world*.dll; ignoring it.")
     for _candidate in (_configured, _bundled):
@@ -149,7 +151,7 @@ class SystemLogHub:
     # with each source's own last PER_SOURCE_HISTORY entries, deduplicated by sequence number and
     # re-sorted, so a quiet-but-important tier can never be starved out by a noisy one.
     PER_SOURCE_HISTORY = 60
-    LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "logs")
+    LOG_DIR = os.path.join(_REPO_ROOT, "logs")
     TAIL_SOURCES = {
         "rust": os.path.join(LOG_DIR, "rust.log"),
         "julia": os.path.join(LOG_DIR, "julia.log"),
@@ -368,7 +370,7 @@ import psutil
 
 # Repo root, resolved from this file the way model_paths.py does it - never from CWD, which
 # differs between `uv run python run_server.py` and a bare `uvicorn` invocation.
-BASE_DIR_FOR_ADMIN = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR_FOR_ADMIN = _REPO_ROOT
 
 # Latency-budget constants (see _process_video_frame_inner's Julia physics section and its
 # face-recognition gate). This is deliberately a measured, enforced BUDGET, not a claimed
@@ -417,6 +419,7 @@ GREETING_TEXT = env_str(
 # suppressed, because audio is the one channel the user cannot skim past or ignore.
 SPEECH_MAX_FRAME_AGE_MS = env_float("SPEECH_MAX_FRAME_AGE_MS", 600.0)
 
+PHYSICS_BACKEND = env_str("PHYSICS_BACKEND", "native").strip().lower()
 _JULIA_BREAKER_THRESHOLD = 3
 _JULIA_BREAKER_COOLDOWN_S = 5.0
 _julia_consecutive_failures = 0
@@ -437,6 +440,7 @@ from agents import (
     TemporalPlanningAgent,
 )
 import perception
+import physics_engine
 import vision_source
 from vision_source import VisionSourceManager, forward_predict
 from rag import RAGOrchestrator
@@ -489,7 +493,7 @@ import motion_state   # MOTION-01: walking/stopping/standing/sitting sensing
 # :5554 scene tags. Off unless DEMO_MODE is explicitly on, per the Honesty pattern.
 _ADL_DEMO_INJECTION: bool = os.environ.get("DEMO_MODE", "false").strip().lower() == "true"
 
-_FACE_REC_ENABLED: bool = bool(os.environ.get("FACE_REC_ENABLED", "").strip())
+_FACE_REC_ENABLED: bool = env_bool("FACE_REC_ENABLED", False)
 _FACE_REC_URL: str = os.environ.get("FACE_REC_URL", "http://localhost:8001")
 # Per-person announcement cooldown: don't repeat the same name for 30 seconds.
 _face_last_announced: dict[str, float] = {}
@@ -810,14 +814,6 @@ _extra_origins = [o.strip() for o in os.environ.get("DASHBOARD_ORIGINS", "").spl
 #
 # Reachable at http://<this-laptop's-LAN-IP>:8000/admin, because uvicorn already binds 0.0.0.0
 # (see run_server.py). The dashboard at :3000 is unaffected.
-_ADMIN_PANEL_DIR = os.path.join(BASE_DIR_FOR_ADMIN, "admin_panel")
-if os.path.isdir(_ADMIN_PANEL_DIR):
-    from fastapi.staticfiles import StaticFiles
-    app.mount("/admin", StaticFiles(directory=_ADMIN_PANEL_DIR, html=True), name="admin_panel")
-    logger.info(f"Admin panel served at /admin from {_ADMIN_PANEL_DIR}")
-else:
-    logger.warning(f"Admin panel directory not found at {_ADMIN_PANEL_DIR}; /admin disabled.")
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_default_origins + _extra_origins,
@@ -826,19 +822,26 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-dashboard_bearer = HTTPBearer(auto_error=False)
+from auth_dep import dashboard_bearer, verify_api_key
 
-def verify_api_key(credentials: HTTPAuthorizationCredentials = Security(dashboard_bearer)):
-    if not credentials:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Missing Bearer Token")
-        
-    expected_key = os.environ.get("DASHBOARD_API_KEY")
-    if not expected_key:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Server not configured with DASHBOARD_API_KEY")
-        
-    if credentials.credentials != expected_key:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Could not validate Bearer Token")
-    return credentials.credentials
+
+def _read_cpu_temp_c() -> float | None:
+    """Return real hardware CPU package/core temperature in °C when exposed by the OS, else None."""
+    try:
+        temps_fn = getattr(psutil, "sensors_temperatures", None)
+        if not callable(temps_fn):
+            return None
+        sensors = temps_fn() or {}
+        readings = []
+        for entries in sensors.values():
+            for entry in entries:
+                cur = getattr(entry, "current", None)
+                if cur is not None and math.isfinite(float(cur)) and 0.0 < float(cur) < 150.0:
+                    readings.append(float(cur))
+        return round(max(readings), 1) if readings else None
+    except Exception:
+        return None
+
 
 zmq_ctx = zmq.asyncio.Context()
 
@@ -1091,7 +1094,7 @@ class ConnectionManager:
         # fallback already used in agents.py's own frame_stats.get("mean_brightness", 128.0).
         self.last_mean_brightness: float = 128.0
 
-        # Phase 5: Hardware Bridges
+        # Phase 5: Hardware Bridges (degrade loudly on any connect error, not just ImportError)
         try:
             from bridges.lidar_bridge import LidarBridge
             from bridges.eeg_bridge import EEGBridge
@@ -1099,9 +1102,34 @@ class ConnectionManager:
             self.lidar.connect()
             self.eeg = EEGBridge()
             self.eeg.connect()
-        except ImportError:
+        except Exception as _br_err:
+            logger.warning(f"[Bridges] Optional hardware bridge offline ({type(_br_err).__name__}: {_br_err})")
             self.lidar = None
             self.eeg = None
+
+    def shutdown(self) -> None:
+        """Release vision sources, TTS threads, and worker pools cleanly on shutdown."""
+        try:
+            if getattr(self, "vision_sources", None) is not None:
+                cur = self.vision_sources.current()
+                if cur is not None and hasattr(cur, "stop"):
+                    cur.stop()
+        except Exception as e:
+            logger.warning(f"[Shutdown] vision source stop failed: {e}")
+        try:
+            if getattr(self, "tts_mixer", None) is not None and hasattr(self.tts_mixer, "shutdown"):
+                self.tts_mixer.shutdown()
+        except Exception:
+            pass
+        for pool_name in ("_vision_executor", "_cot_executor", "_bft_executor"):
+            pool = getattr(self, pool_name, None)
+            if pool is not None:
+                try:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                except TypeError:
+                    pool.shutdown(wait=False)
+                except Exception:
+                    pass
 
     def ingest_imu_sample(self, accel: dict) -> None:
         """GAP-6: free-fall / impact detection from the MPU6050 bridge.
@@ -1412,6 +1440,7 @@ class ConnectionManager:
     async def _process_video_frame_inner(self, data: bytes,
                                          capture_ns: int | None = None) -> tuple[str, bytes, dict]:
         import time
+        self._last_frame_jpeg = data
         # LATENCY-07: this function both reads and updates the Julia circuit-breaker counters from the
         # inline critical-TTC dispatch below, so they must be module globals here rather than new
         # function locals — without this the `+= 1` would raise UnboundLocalError on the first
@@ -1673,7 +1702,7 @@ class ConnectionManager:
         # GAP-5 fix: precedence is now live UDP bridge > file > static fallback. Previously only the
         # file was consulted, and nothing in the repo writes it, so position was permanently pinned
         # to the hardcoded venue coordinate below regardless of the attached GPS receiver.
-        current_loc_raw = "$GNGGA,123519,2014.8680,N,08548.0660,E,4,08,0.9,545.4,M,46.9,M,,*47"  # Fallback (ITER Venue)
+        current_loc_raw = ""
         if self.last_gps_nmea:
             current_loc_raw = self.last_gps_nmea
         else:
@@ -1683,9 +1712,9 @@ class ConnectionManager:
                     content = f.read().strip()
                     if content:
                         current_loc_raw = content
-                    
+
         current_loc_string = "Indoor Hallway"
-        gps_data = self.routing_engine.parse_rtk_gps_nmea(current_loc_raw)
+        gps_data = self.routing_engine.parse_rtk_gps_nmea(current_loc_raw) if current_loc_raw else {}
         if gps_data:
             current_loc_string = f"GPS Location (Lat: {gps_data.get('latitude', 0.0):.4f}, Lon: {gps_data.get('longitude', 0.0):.4f})"
                     
@@ -1943,54 +1972,31 @@ class ConnectionManager:
             d for d in cpp_detections
             if d.get("hazard_level", 0) >= 3 or d.get("label", "").lower() in vehicle_labels
         ]
-        # LATENCY-07: the breaker gates this dispatch too. This is the single most expensive physics
-        # call in the frame (CRITICAL_PHYSICS_TIMEOUT_MS = 45 ms) and it builds its own socket
-        # rather than going through `julia_request`, so without this check a dead Julia would keep
-        # charging the frame budget 45 ms here even while every enrichment call short-circuited.
         _julia_breaker_open = (
-            _julia_consecutive_failures >= _JULIA_BREAKER_THRESHOLD
+            PHYSICS_BACKEND == "julia"
+            and _julia_consecutive_failures >= _JULIA_BREAKER_THRESHOLD
             and time.time() - _julia_breaker_opened_at < _JULIA_BREAKER_COOLDOWN_S)
         if high_hazard_vehicles and _julia_breaker_open:
             julia_physics_note = "[Julia: unavailable]"
         elif high_hazard_vehicles:
-            # BUG-25 fix: julia_req.close() sat on the happy path only. Any exception between
-            # socket creation and that line (a send failure, a malformed reply, a JSON error) leaked
-            # the socket and its file descriptor. At 30 fps with a flaky Julia service this exhausts
-            # the process FD limit within minutes and takes the whole orchestrator down.
             julia_req = None
             try:
-                julia_req = zmq_ctx.socket(zmq.REQ)
-                julia_req.setsockopt(zmq.LINGER, 0)
-                julia_req.connect("tcp://127.0.0.1:5555")
                 top = high_hazard_vehicles[0]
-                # A2: mass 0.0 means "unknown — Julia, estimate it from bbox volume".
-                # C++ KinematicsEngine::EstimateDynamicMass already returns a real semantic mass for
-                # known classes and 0.0f otherwise, so passing it straight through is correct.
-                # (See BUG-22 in julia_engine/bridge.jl — Julia used to discard a real 1500 kg car.)
                 mass_val = float(top.get("mass") or 0.0)
-
-                # BUG-23 fix: the closing velocity sign convention was inverted across the boundary.
-                # C++ reports velocityZ < 0 for an object getting *closer* (depth shrinking), but
-                # Julia's calculate_ttc returns Inf for any closing_velocity <= 0. So every genuinely
-                # approaching vehicle produced TTC = Inf, is_critical_threat = false, and the
-                # "HALT. CRITICAL VEHICLE THREAT" branch was unreachable — the Julia physics tier was
-                # structurally incapable of ever flagging the hazard it exists to catch.
                 vel_raw = top.get("velocity")
                 if isinstance(vel_raw, (list, tuple)) and len(vel_raw) >= 3:
+                    velocity_x = float(vel_raw[0])
                     velocity_z = float(vel_raw[2])
                 else:
+                    velocity_x = float(top.get("lateral_velocity", 0.0) or 0.0)
                     velocity_z = float(vel_raw) if isinstance(vel_raw, (int, float)) else 0.0
                 closing_speed = max(0.0, -velocity_z)  # positive == approaching
 
-                # BUG-24 fix: `distance` was reverse-derived from time_to_collision
-                # (`max(ttc * 5, 1.0)`), which asked Julia to recompute TTC from a number already
-                # derived from TTC — a circular estimate pinned to an arbitrary 5 m/s. The tracker
-                # publishes real monocular depth; use it.
                 distance_m = float(top.get("depth_m") or top.get("distance") or 0.0)
                 if distance_m <= 0.0 and closing_speed > 0.0:
                     distance_m = max(float(top.get("time_to_collision", 3.0)) * closing_speed, 1.0)
                 if distance_m <= 0.0:
-                    distance_m = 100.0  # no depth and no closing motion: treat as far away
+                    distance_m = 100.0
 
                 payload = {
                     "mass": mass_val,
@@ -1999,41 +2005,51 @@ class ConnectionManager:
                     "bbox_d_m": float(top.get("depth", 4.0)),
                     "velocity": closing_speed,
                     "distance": distance_m,
-                    # PHONE BRIDGE §3: pass the age of the observation through to the physics
-                    # tier. `distance` above is already forward-predicted; these let Julia (and
-                    # anyone reading a black-box log) see how much extrapolation is baked in.
+                    "lateral_m": float(top.get("lateral_m", 0.0) or 0.0),
+                    "lateral_velocity": velocity_x,
                     "frame_timestamp_ns": self.last_frame_capture_ns,
                     "frame_age_s": round(frame_age_s, 4),
                 }
-                await julia_req.send_json(payload)
-                # Latency-budget fix: was a flat 150ms — three times the entire per-frame target
-                # on its own, before anything else in this pipeline has run. Still the most
-                # generous timeout in this function (see CRITICAL_PHYSICS_TIMEOUT_MS's comment)
-                # because a missed real vehicle threat is worse than a missed physics refinement,
-                # but it can no longer single-handedly consume the whole frame budget.
-                if await julia_req.poll(CRITICAL_PHYSICS_TIMEOUT_MS):
-                    julia_reply = await julia_req.recv_json()
-                    _julia_consecutive_failures = 0    # LATENCY-07: a good answer closes the breaker
-                    ttc = julia_reply.get("ttc_seconds", 99)
-                    lethality = julia_reply.get("lethality_index", 0)
-                    is_critical = julia_reply.get("critical_threat_flag", False)
-                    julia_physics_note = f"[Julia Physics: TTC={ttc:.1f}s, Lethality={lethality:.2f}]"
+
+                if PHYSICS_BACKEND != "julia":
+                    physics_reply = physics_engine.dispatch(payload)
+                    ttc = physics_reply.get("ttc_seconds", 99.9)
+                    lethality = physics_reply.get("lethality_index", 0.0)
+                    is_critical = physics_reply.get("critical_threat_flag", False)
+                    julia_physics_note = f"[Physics: TTC={ttc:.1f}s, Lethality={lethality:.2f}]"
                     if is_critical:
                         action_decision = f"HALT. CRITICAL VEHICLE THREAT. {julia_physics_note} | {action_decision}"
                         urgency = 5
                     else:
                         action_decision += f" | {julia_physics_note}"
                 else:
-                    _julia_consecutive_failures += 1
-                    if _julia_consecutive_failures == _JULIA_BREAKER_THRESHOLD:
-                        _julia_breaker_opened_at = time.time()
-                        logger.warning(f"[Julia] Circuit breaker opened from the critical TTC "
-                                       f"dispatch for {_JULIA_BREAKER_COOLDOWN_S}s.")
-                    julia_physics_note = "[Julia: timeout]"
+                    julia_req = zmq_ctx.socket(zmq.REQ)
+                    julia_req.setsockopt(zmq.LINGER, 0)
+                    julia_req.connect("tcp://127.0.0.1:5555")
+                    await julia_req.send_json(payload)
+                    if await julia_req.poll(CRITICAL_PHYSICS_TIMEOUT_MS):
+                        julia_reply = await julia_req.recv_json()
+                        _julia_consecutive_failures = 0
+                        ttc = julia_reply.get("ttc_seconds", 99)
+                        lethality = julia_reply.get("lethality_index", 0)
+                        is_critical = julia_reply.get("critical_threat_flag", False)
+                        julia_physics_note = f"[Julia Physics: TTC={ttc:.1f}s, Lethality={lethality:.2f}]"
+                        if is_critical:
+                            action_decision = f"HALT. CRITICAL VEHICLE THREAT. {julia_physics_note} | {action_decision}"
+                            urgency = 5
+                        else:
+                            action_decision += f" | {julia_physics_note}"
+                    else:
+                        _julia_consecutive_failures += 1
+                        if _julia_consecutive_failures == _JULIA_BREAKER_THRESHOLD:
+                            _julia_breaker_opened_at = time.time()
+                            logger.warning(f"[Julia] Circuit breaker opened from the critical TTC "
+                                           f"dispatch for {_JULIA_BREAKER_COOLDOWN_S}s.")
+                        julia_physics_note = "[Julia: timeout]"
             except Exception as _je:
                 _julia_consecutive_failures += 1
-                logger.warning(f"[Julia] Physics dispatch failed: {type(_je).__name__}: {_je}")
-                julia_physics_note = "[Julia: unavailable]"
+                logger.warning(f"[Physics] Physics dispatch failed: {type(_je).__name__}: {_je}")
+                julia_physics_note = "[Physics: unavailable]"
             finally:
                 if julia_req is not None:
                     julia_req.close()
@@ -2108,19 +2124,24 @@ class ConnectionManager:
                 }
 
             if calls:
-                _elapsed_ms = (time.time() - start_time) * 1000
-                if _elapsed_ms > FRAME_BUDGET_MS - ENRICHMENT_RESERVE_MS:
-                    logger.info(f"[Latency budget] Skipped {len(calls)} extended physics call(s) "
-                                f"— {_elapsed_ms:.1f}ms already elapsed this frame.")
+                by_key = {}
+                if PHYSICS_BACKEND != "julia":
+                    by_key = {k: physics_engine.dispatch(calls[k]) for k in calls}
                 else:
-                    _keys = list(calls.keys())
-                    _results = await asyncio.gather(
-                        *(julia_request(calls[k], timeout_ms=ENRICHMENT_TIMEOUT_MS) for k in _keys),
-                        return_exceptions=True,
-                    )
-                    by_key = {k: (r if isinstance(r, dict) else {"status": "unavailable"})
-                              for k, r in zip(_keys, _results)}
+                    _elapsed_ms = (time.time() - start_time) * 1000
+                    if _elapsed_ms > FRAME_BUDGET_MS - ENRICHMENT_RESERVE_MS:
+                        logger.info(f"[Latency budget] Skipped {len(calls)} extended physics call(s) "
+                                    f"— {_elapsed_ms:.1f}ms already elapsed this frame.")
+                    else:
+                        _keys = list(calls.keys())
+                        _results = await asyncio.gather(
+                            *(julia_request(calls[k], timeout_ms=ENRICHMENT_TIMEOUT_MS) for k in _keys),
+                            return_exceptions=True,
+                        )
+                        by_key = {k: (r if isinstance(r, dict) else {"status": "unavailable"})
+                                  for k, r in zip(_keys, _results)}
 
+                if by_key:
                     if by_key.get("trailer_swing", {}).get("encroaches_sidewalk"):
                         action_decision = ("HALT. Turning vehicle is swinging onto the pavement. "
                                            f"| {action_decision}")
@@ -2229,28 +2250,26 @@ class ConnectionManager:
             cpp_detections,
             halt="HALT" in action_decision,
             reflex=peripheral_alert,
+            hazards=[h for h in dl_hazards if h != vqa_response],
+            adl_warning=adl_warning,
         )
-        # A VQA answer is a direct reply to something the user asked out loud, so it is spoken
-        # verbatim ahead of the navigation cue rather than being replaced by it.
-        if vqa_response:
-            spoken_text = f"{vqa_response} {spoken_text}"
         try:
             speech_composer.assert_speakable(spoken_text)
         except ValueError as _leak:
-            # Degrade, never crash, and never silently speak the leak: fall back to the safest
-            # instruction there is and say loudly that something upstream is wrong.
             logger.error(f"[SPEECH-01] {_leak}")
             spoken_text = "Stop."
-        
+        # Validate obstacle navigation cue cleanly before prepending VQA readbacks
+        # (currency denominations or pill dosages legitimately contain digits).
+        if vqa_response:
+            spoken_text = f"{vqa_response} {spoken_text}"
+
         mock_azimuth = 0.0
         if cpp_detections:
-            # Sort detections by hazard level or time_to_collision to pan audio towards most critical threat
             sorted_dets = sorted(cpp_detections, key=lambda d: d.get("hazard_level", 0), reverse=True)
             most_urgent = sorted_dets[0]
-            # Center of bbox
-            cx = most_urgent.get("x", 320) + (most_urgent.get("width", 0) / 2)
-            # Map 0-640 pixel space to -90 to 90 degrees azimuth
-            mock_azimuth = ((cx / 640.0) - 0.5) * 180.0
+            frame_w_px = float(frame.shape[1]) if frame is not None and frame.shape[1] > 0 else 640.0
+            cx = most_urgent.get("x", frame_w_px * 0.5) + (most_urgent.get("width", 0) / 2)
+            mock_azimuth = ((cx / frame_w_px) - 0.5) * 180.0
 
             # PHONE BRIDGE: head-pose correction. That azimuth is expressed in the camera frame of
             # `frame_age_s` ago — ~105 ms median, 160 ms at p99. The head has moved since. An
@@ -2493,10 +2512,15 @@ class ConnectionManager:
                 # LATENCY-03: the budget and how often this session has missed it. Shown next to
                 # the latency tile so "12 ms" and "12 ms, over budget 40% of frames" are
                 # distinguishable at a glance.
-                # MOTION-01: what the user's body is doing, alongside what the camera sees.
-                # `posture_confidence` travels with it deliberately — a caregiver reading
-                # "sitting" needs to know whether that was measured or inferred.
-                "motion_state": self.last_motion_state,
+                # Normalize motion_state as a string matching rust_heartbeat_loop while keeping the rich dict
+                # on motion_state_detail so UI components never fight over object vs string shapes.
+                "motion_state": (
+                    self.last_motion_state.get("state", "unknown")
+                    if isinstance(self.last_motion_state, dict)
+                    else str(self.last_motion_state or "unknown")
+                ),
+                "motion_state_detail": self.last_motion_state,
+                "detections": _last_detections,
                 "latency_budget_ms": LAP_BUDGET_MS,
                 "latency_budget_breaches": self.latency_budget_breaches,
                 # AUDIO-02: whether guidance is actually reaching the phone. A caregiver watching
@@ -2588,261 +2612,67 @@ class ConnectionManager:
             
         return f"Frame C++ Processed | Action: {action_decision} | Pan: {pan_info} | Detections: {len(cpp_detections)}", blurred_bytes, telemetry_dict
 
-manager = ConnectionManager()
+import threading as _threading
 
-@app.websocket("/ws/stream")
-async def websocket_endpoint(websocket: WebSocket, token: str = None):
-    expected_key = os.environ.get("DASHBOARD_API_KEY")
-    if not expected_key or token != expected_key:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-        
-    await manager.connect(websocket)
-    try:
-        while True:
-            # Receive binary frame data from client camera
-            data = await websocket.receive_bytes()
-            
-            # Process frame through Polyglot pipeline
-            result, blurred_bytes, telemetry_dict = await manager.process_video_frame(data)
-            
-            # VIDEO-06: binary, not base64-in-JSON. See ConnectionManager.broadcast_frame.
-            await manager.broadcast_frame(blurred_bytes)
-            
-            # Broadcast telemetry data
-            if telemetry_dict:
-                await manager.broadcast_telemetry(json.dumps(telemetry_dict))
-            
-            # Send TTS or Haptic instructions back to the client
-            await websocket.send_text(f"Action: {result}")
-            
-    except WebSocketDisconnect:
-        pass
-    except Exception as e:
-        # Deep-scan fix: this except clause only ever matched WebSocketDisconnect. Any other
-        # exception from receive_bytes()/send_text() (protocol errors, connection resets,
-        # timeouts — starlette/websockets raise several exception types here, not just this one)
-        # propagated straight out of the handler, skipping manager.disconnect() entirely. The
-        # socket was already dead, but its entry in active_connections lived on forever — a slow
-        # leak in active_connections on a process meant to run for hours, and every later
-        # broadcast_telemetry() call would keep trying to write to it (harmlessly caught there,
-        # but wasted work every frame for the rest of the process lifetime).
-        logger.error(f"[/ws/stream] Unexpected error, closing connection: {type(e).__name__}: {e}", exc_info=True)
-    finally:
-        manager.disconnect(websocket)
+_manager_instance: "ConnectionManager | None" = None
+_manager_lock = _threading.Lock()
 
 
-@app.websocket("/ws/telemetry")
-async def websocket_telemetry_endpoint(websocket: WebSocket, token: str = None):
-    expected_key = os.environ.get("DASHBOARD_API_KEY")
-    if not expected_key or token != expected_key:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-        
-    await manager.connect_telemetry(websocket)
-    try:
-        while True:
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        pass
-    except Exception as e:
-        logger.error(f"[/ws/telemetry] Unexpected error, closing connection: {type(e).__name__}: {e}", exc_info=True)
-    finally:
-        manager.disconnect_telemetry(websocket)
-
-@app.get("/api/audio/status", dependencies=[Depends(verify_api_key)])
-async def audio_status():
-    """AUDIO-02/08. Whether spoken guidance is actually reaching the phone.
-
-    This is the one piece of system state whose failure the user cannot report: a blind user who
-    stops being warned about obstacles has no way to know whether the system decided there was
-    nothing to say or whether the audio channel died. Every layer below deliberately fails quietly
-    — `PhoneAudioClient.send_clip` returns False rather than raising, because a phone reconnecting
-    mid-walk is expected and an exception on the TTS worker thread would be worse than a dropped
-    utterance — so "quiet" and "broken" are indistinguishable from the outside without this.
-
-    Read by `tools/audio_loopback_check.py` and rendered on the dashboard's health strip. Not
-    gated behind a debug flag: an operator needs this during a normal walk, not only when
-    investigating.
-    """
-    mixer = manager.tts_mixer
-    status = mixer.phone_audio_client.status()
-    return {
-        "audio_output_target": mixer.audio_output_target,
-        "phone_audio": status,
-        # The three ways this can be broken while every process reports healthy, in the order
-        # they are worth checking. Returned as data rather than left in a runbook so the
-        # diagnostic tool can print them verbatim and they cannot drift out of sync with the code.
-        "diagnosis": (
-            None if status["connected"] and mixer.audio_output_target != "laptop"
-            else "AUDIO_OUTPUT_TARGET=laptop — the phone is never sent anything."
-            if mixer.audio_output_target == "laptop"
-            else f"No connection to {status['host']}:{status['port']}. "
-                 f"Check: (1) capture is running in the phone app — it binds :9001 with the "
-                 f"session, not with the app; (2) `adb forward tcp:9101 tcp:9001` has been run; "
-                 f"(3) on wireless, PHONE_AUDIO_HOST is the phone's LAN address. "
-                 f"Last error: {status['last_error']}"
-        ),
-        "laptop_playback_available": _laptop_playback_available(),
-    }
+def get_manager() -> ConnectionManager:
+    """Thread-safe lazy singleton accessor (prevents heavy native loads on import)."""
+    global _manager_instance
+    if _manager_instance is None:
+        with _manager_lock:
+            if _manager_instance is None:
+                _manager_instance = ConnectionManager()
+    return _manager_instance
 
 
-def _laptop_playback_available() -> bool:
-    """Whether pydub can actually make a sound on THIS machine.
+class _LazyManagerProxy:
+    """Delegates attribute access/assignment to the lazy ConnectionManager instance."""
 
-    pydub's `play()` needs simpleaudio or a command-line player (ffplay/avplay/aplay) on PATH, and
-    when it has neither it raises — which the TTS worker catches and logs (AUDIO-06). Reported
-    here because it changes what a `connected: false` above means: with laptop playback also
-    unavailable, the user is receiving no guidance at all from any output, which is a different
-    severity of problem from "the phone is down but the laptop is still speaking".
-    """
-    import shutil
-    try:
-        import simpleaudio  # noqa: F401
-        return True
-    except Exception:
-        pass
-    return any(shutil.which(player) for player in ("ffplay", "avplay", "aplay", "ffmpeg"))
+    def __getattr__(self, name: str):
+        return getattr(get_manager(), name)
+
+    def __setattr__(self, name: str, value) -> None:
+        setattr(get_manager(), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        delattr(get_manager(), name)
+
+    def __repr__(self) -> str:
+        if _manager_instance is None:
+            return "<ConnectionManager (uninitialized)>"
+        return repr(_manager_instance)
 
 
-@app.get("/api/honesty_status")
-async def honesty_status():
-    import json
-    import os
-    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    features_path = os.path.join(base_dir, "features.json")
-    try:
-        with open(features_path, "r") as f:
-            data = json.load(f)
-            return {"status": "success", "features": data}
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+manager = _LazyManagerProxy()
 
-# Example endpoint to trigger slow cognitive vision via Voice command
-@app.post("/trigger_vqa", dependencies=[Depends(verify_api_key)])
-async def trigger_vqa(mode: str, args: str = ""):
-    manager.vqa_mode = mode
-    manager.expected_medication = args
-    return {"status": f"VQA Cognitive Mode '{mode}' Armed for next frame."}
+# Routes modularized into routers/{vision_ws,system,voice,navigation,spatial,face,admin}.py
+from routers import register_routers
+from routers.face import face_approve, face_delete_person, face_enroll, face_gallery
+from routers.navigation import (
+    drop_waypoint, guidance_status, micro_branch, plan_goal, plan_status,
+    platoon_step, record_traversal, route_critique, submit_guidance,
+    waypoint_bearing, workspace_schedule, GuidanceRequest,
+)
+from routers.spatial import (
+    analyze_frame, describe_scene, drift_heatmap, physics, solar_heading,
+    spatial_snapshot, temporal_changes, temporal_observation, trigger_vqa,
+    PhysicsRequest,
+)
+from routers.system import (
+    _laptop_playback_available, audio_status, emergency_dispatch, end_trip,
+    honesty_status, memory_cleanup, EmergencyDispatch,
+)
+from routers.vision_ws import websocket_endpoint, websocket_telemetry_endpoint
+from routers.voice import (
+    VoiceProfileConfig, VoiceQuery, LanguageConfig, cross_lingual_query,
+    mood_recall, set_language, set_voice_profile, voice_manual, voice_query,
+    voice_state,
+)
 
-class EmergencyDispatch(BaseModel):
-    alert_type: str
-    confidence_score: float
-    user_id: str
-
-@app.post("/api/emergency_dispatch", dependencies=[Depends(verify_api_key)])
-async def emergency_dispatch(payload: EmergencyDispatch):
-    print(f"[EMERGENCY DISPATCH] Alert Type: {payload.alert_type}, User: {payload.user_id}, Confidence: {payload.confidence_score}")
-    
-    # Caregiver Dashboard Override Logic
-    if payload.alert_type == "CAREGIVER_HALT":
-        manager.assistance_paused = True
-        manager.tts_mixer.play_spatial_audio("Caregiver override. Remote halt received. Routine guidance paused, but critical alerts remain active.")
-        return {"status": "Routine guidance paused — critical alerts remain active", "sms_status": "Not required"}
-    elif payload.alert_type == "CAREGIVER_RESUME":
-        manager.assistance_paused = False
-        manager.tts_mixer.play_spatial_audio("Caregiver override lifted. Resuming normal assistance.")
-        return {"status": "Assistance resumed", "sms_status": "Not required"}
-    elif payload.alert_type == "CAREGIVER_AUDIO_INIT":
-        manager.tts_mixer.play_spatial_audio("Two-way audio connected. Connecting caregiver...")
-        return {"status": "Two-way audio connected", "sms_status": "Not required"}
-    elif payload.alert_type == "CAREGIVER_SAFE_HAVEN_ROUTE":
-        manager.tts_mixer.play_spatial_audio("Caregiver override. Routing to nearest safe haven immediately.")
-        # Trigger routing engine explicitly here (simulated)
-        return {"status": "Routing user to Safe Haven", "sms_status": "Not required"}
-        
-    manager.tts_mixer.play_spatial_audio(f"EMERGENCY. SOS Dispatch triggered. Alert type: {payload.alert_type}.")
-    
-    # Twilio SMS dispatch
-    sms_status = "Skipped (Twilio not configured)"
-    if twilio_configured:
-        try:
-            msg_body = (f"BLIND ASSISTANT SOS: {payload.alert_type}\n"
-                        f"Confidence: {payload.confidence_score}\n"
-                        f"User: {payload.user_id}")
-            message = twilio_client.messages.create(
-                body=msg_body,
-                from_=TWILIO_FROM_NUMBER,
-                to=EMERGENCY_CONTACT_NUMBER
-            )
-            print(f"[SOS DISPATCH] SMS sent via Twilio. SID: {message.sid}")
-            sms_status = "Sent via Twilio"
-        except Exception as e:
-            print(f"[SOS DISPATCH ERROR] Twilio failed: {e}")
-            sms_status = f"Failed ({e})"
-    else:
-        print("[SOS DISPATCH WARNING] Twilio credentials missing. SMS NOT SENT. (See SC-01)")
-        
-    return {"status": "Emergency dispatch received", "sms_status": sms_status}
-
-@app.post("/api/end_trip", dependencies=[Depends(verify_api_key)])
-async def end_trip():
-    # 1. Get raw logs from rag
-    all_docs = manager.rag_orchestrator.memory_collection.get()
-    raw_logs = all_docs.get("documents", [])
-    
-    # Use the most recent logs to avoid overloading context
-    recent_logs = raw_logs[-30:] if raw_logs else []
-    
-    # 2. Get Wisdom and Debrief
-    wisdom = memory_consolidation.consolidate_daily_memories(recent_logs)
-    debrief = memory_consolidation.post_trip_spatial_debriefing(recent_logs)
-    
-    return {"wisdom": wisdom, "debrief": debrief}
-
-@app.post("/api/memory_cleanup", dependencies=[Depends(verify_api_key)])
-async def memory_cleanup():
-    manager.rag_orchestrator.forgetting_curve_cleanup()
-    return {"status": "Memory forgetting curve cleanup triggered."}
-
-class LanguageConfig(BaseModel):
-    lang: str
-
-@app.post("/api/set_language", dependencies=[Depends(verify_api_key)])
-async def set_language(payload: LanguageConfig):
-    """Feature 76: Multilingual Indic TTS.
-
-    The request is normalised through TTSMixer's supported-language map rather than stored raw.
-    An unrecognised code used to be written straight to `preferred_language`, and gTTS then threw
-    on every subsequent utterance — a typo in the dashboard silently took the voice channel down.
-    Unknown codes now fall back to English and the response says so.
-    """
-    requested = str(payload.lang).strip().lower()
-    resolved = TTSMixer.resolve_language(payload.lang)
-    manager.preferred_language = resolved
-    name = TTSMixer.INDIC_LANGUAGES.get(resolved, resolved)
-
-    # Only report a fallback when resolution actually failed. Comparing `resolved != requested`
-    # flagged every by-name request ("Hindi" -> "hi") as unsupported while happily switching to
-    # it — a correct switch reported as an error.
-    recognised = (resolved != "en") or requested in ("en", "english")
-    if not recognised:
-        return {"status": f"'{payload.lang}' is not supported; falling back to {name}.",
-                "lang": resolved, "supported": TTSMixer.INDIC_LANGUAGES}
-    return {"status": f"Language switched to {name}", "lang": resolved}
-
-class VoiceProfileConfig(BaseModel):
-    gender: str = None
-    rate: int = None
-    verbosity: str = None
-
-@app.post("/api/set_voice_profile", dependencies=[Depends(verify_api_key)])
-async def set_voice_profile(payload: VoiceProfileConfig):
-    """Feature-request addition, alongside /api/set_language: voice/rate/verbosity as a
-    settable profile, mirroring set_language's shape (a REST route the dashboard and the voice
-    front-end both call through — see voice_query's dispatcher below for the voice path) so a
-    caller gets the exact same validated status either way rather than two different rules.
-    """
-    result = manager.tts_mixer.set_voice_profile(
-        gender=payload.gender, rate=payload.rate, verbosity=payload.verbosity
-    )
-    if not result["applied"] and result["warnings"]:
-        return {"status": "; ".join(result["warnings"]), **result}
-    parts = [f"{k}={v}" for k, v in result["applied"].items()]
-    status = f"Voice profile updated: {', '.join(parts)}." if parts else "No changes requested."
-    if result["warnings"]:
-        status += " " + " ".join(result["warnings"])
-    return {"status": status, **result}
+register_routers(app)
 
 g_privacy_mode = False
 g_privacy_notified = False
@@ -2957,7 +2787,7 @@ def _try_voice_setting(cmd: str) -> "str | None":
                 if res.get("warnings"):
                     return f"I could not switch voice. {res['warnings'][0]}"
                 return f"Voice changed to {n}."
-        for g in ("male", "female"):
+        for g in ("female", "male"):
             if g in cmd:
                 res = mixer.set_voice_profile(gender=g)
                 if "gender" not in res.get("applied", {}):
@@ -2989,9 +2819,11 @@ def _installed_voice_names() -> list:
 
 
 def _gender_of(voice_name: str) -> str:
-    """Map an installed voice name onto the gender selector set_voice_profile already takes,
-    rather than adding a second voice-selection mechanism beside it."""
-    return "female" if voice_name.lower() in ("zira", "hazel", "eva", "susan") else "male"
+    """Check 'female' tokens strictly before 'male' so 'female' never matches 'male'."""
+    low = (voice_name or "").lower()
+    if any(tok in low for tok in ("female", "zira", "hazel", "eva", "susan", "samantha", "victoria")):
+        return "female"
+    return "male"
 
 
 def _handle_settings_answer(cmd: str) -> str:
@@ -3037,7 +2869,7 @@ def _handle_settings_answer(cmd: str) -> str:
         return assistant_state.SETTINGS_SPEED_TEXT
 
     if pending == "voice":
-        for g in ("male", "female"):
+        for g in ("female", "male"):
             if g in cmd:
                 res = manager.tts_mixer.set_voice_profile(gender=g)
                 _settings_pending = ""
@@ -3110,388 +2942,7 @@ def _device_heading_deg() -> "float | None":
         return None
 
 
-class GuidanceRequest(BaseModel):
-    """ADMIN-06. A STRUCTURED remote instruction. There is deliberately no free-text field:
-    arbitrary operator text reaching a speech engine pointed at a blind pedestrian is a remote
-    code execution problem wearing a different hat."""
-    type: str
-    session_id: "str | None" = None
-    command_id: "str | None" = None
-    direction_deg: "float | None" = None
-    distance_m: "float | None" = None
-    ttl_s: float = guidance.DEFAULT_TTL_S
-    operator: "str | None" = None
-
-
-@app.post("/api/guidance", dependencies=[Depends(verify_api_key)])
-async def submit_guidance(req: GuidanceRequest):
-    """ADMIN-06. An operator REQUESTS; local perception decides.
-
-    The operator is looking at a feed that is at best ~100 ms old over a link that may be much
-    worse, and cannot see what the depth model sees on THIS frame. So the answer to "may the user
-    be told to move right" is never the operator's to give. If perception disagrees it wins, the
-    user is told to stop instead, and the operator is told they were overridden.
-
-    Non-blocking with respect to the frame path: it reads the last published detections and
-    enqueues speech through the same arbiter every other utterance goes through. It takes no lock
-    and perception never waits on it.
-    """
-    now = time.time()
-    cmd, err = guidance.parse_command(req.model_dump(), session_id=_live_session_id(), now=now)
-    if err:
-        logger.warning(f"[GUIDANCE] rejected: {err}")
-        return {"outcome": guidance.REJECTED, "reason": err, "command_id": req.command_id}
-
-    result = _guidance.submit(cmd, _last_detections, now=now, session_id=_live_session_id())
-    logger.info(f"[GUIDANCE] {result['outcome'].upper()} id={result['command_id']} "
-                f"type={cmd.type} reason={result['reason']}")
-
-    if result.get("speak"):
-        # A safety override speaks at critical urgency so it clears the queue; an accepted
-        # instruction is INTERACTION, which cannot outrank a local hazard warning.
-        _override = result["outcome"] == guidance.SAFETY_OVERRIDE
-        manager.tts_mixer.generate_speech(
-            result["speak"],
-            urgency=5 if _override else 2,
-            kind=speech_arbiter.CRITICAL if _override else speech_arbiter.INTERACTION)
-
-    await manager.broadcast_telemetry(json.dumps({
-        "type": "guidance_status", "data": {**result, "session_id": _live_session_id()}}))
-    return result
-
-
-@app.get("/api/guidance/status", dependencies=[Depends(verify_api_key)])
-def guidance_status():
-    return _guidance.status(time.time())
-
-
-@app.get("/api/spatial", dependencies=[Depends(verify_api_key)])
-def spatial_snapshot():
-    """ADMIN-05. The current aerial scene, for a client that wants to poll rather than subscribe.
-
-    Empty rather than fabricated when no frame has been processed: an operator must be able to
-    tell "nothing is there" from "nothing has been seen yet".
-    """
-    return _last_spatial or {"schema": spatial_state.SPATIAL_SCHEMA_VERSION,
-                             "objects": [], "source_frame_id": None,
-                             "session_id": _live_session_id(), "age_ms": None}
-
-
-@app.get("/api/voice/state", dependencies=[Depends(verify_api_key)])
-def voice_state():
-    """VOICE-03. Is the assistant currently waiting for the user to answer something?
-
-    `mic_listener` calls this on the one path where it would otherwise DISCARD an utterance for
-    carrying no wake phrase. That discard is what made the assistant deaf to the answers to its
-    own questions — it would ask "Do you want to register them?" and then drop the "yes".
-
-    `holds_floor` deliberately ORs two sources rather than trusting one. `_face_dialogue` has
-    owned the registration conversation (and its own 30 tests) since long before the state machine
-    existed, and it remains the authority on whether IT is waiting. The state machine covers the
-    startup menu, wake-word commands and settings. Requiring the two to be kept in perfect sync
-    would introduce exactly the class of bug this endpoint exists to fix, so instead either one
-    saying "I am waiting" is enough.
-    """
-    snap = _assistant.snapshot()
-    snap["face_dialogue_awaiting"] = _face_dialogue.awaiting_answer
-    snap["holds_floor"] = bool(snap["holds_floor"] or snap["face_dialogue_awaiting"])
-    return snap
-
-
-@app.post("/api/voice_query", dependencies=[Depends(verify_api_key)])
-async def voice_query(payload: VoiceQuery):
-    global g_privacy_mode
-    query_lower = payload.query.lower()
-    response_text = ""
-    
-    # FACE-02: a registration dialogue in progress owns the next utterance.
-    #
-    # FIRST in this chain, ahead of even the wake acknowledgement, because the answers it expects
-    # are ordinary words — "yes", "Priya" — that every branch below would happily misread. "no"
-    # reaching the generative catch-all would have the assistant answer a question the user was
-    # not asking, and the person they were introducing would never be registered.
-    #
-    # It only claims the utterance while it is actually holding the floor: `handle_utterance`
-    # returns consumed=False once the offer has lapsed or been answered, and the request then
-    # falls through to the normal dispatcher untouched.
-    if _face_dialogue.awaiting_answer:
-        consumed, reply, name = _face_dialogue.handle_utterance(payload.query)
-        if consumed:
-            # VOICE-03: keep the state machine in step with the dialogue that actually owns this
-            # conversation, so `holds_floor` closes when the conversation does.
-            if name:
-                _assistant.registration_finished()
-            elif reply == face_registration.PROMPT_NAME:
-                _assistant.registration_confirmed()
-            elif reply == face_registration.REPLY_CANCELLED:
-                _assistant.registration_finished()
-            if name:
-                frame = _face_dialogue.pending_frame_jpeg
-                ok = await _enrol_face(frame, name) if frame else False
-                reply = _face_dialogue.enrolment_done(name, ok)
-            # FACE-04: the whole conversation is INTERACTION — "What is their name?" being
-            # dropped strands the user mid-dialogue exactly as losing the opening question does.
-            manager.tts_mixer.generate_speech(reply, urgency=2,
-                                              kind=speech_arbiter.INTERACTION)
-            manager.xai.log_reasoning("Face registration dialogue", reply)
-            return {"response": reply}
-
-    # FACE-05: explicit "register this person", which bypasses the five-second dwell entirely.
-    #
-    # The automatic dwell exists because a blind user cannot see who walked in. It is not the only
-    # way a person should be able to ask, and making them wait five seconds after saying the words
-    # out loud would be absurd. Placed ahead of the generic router because "register this person"
-    # would otherwise reach the generative catch-all and be answered as a question.
-    _q = query_lower.strip().strip(".!?")
-    if any(k in _q for k in ("register this person", "register this guy", "remember this person",
-                             "recognize this person", "recognise this person",
-                             "register them", "who is this")):
-        _n_faces = _face_dialogue.last_face_count
-        if _n_faces == 0:
-            response_text = face_registration.REPLY_NO_FACE
-        elif _n_faces >= face_registration.MULTI_FACE_PAUSE_AT:
-            # Do NOT pick one at random. The user cannot see which face was chosen, so a wrong
-            # guess enrols a stranger under the name of someone they meant.
-            response_text = face_registration.REPLY_MULTI_MANUAL
-        else:
-            _face_dialogue.request_manual_registration()
-            _assistant.ask_registration()
-            response_text = "Alright. What should I call this person?"
-            # Skip straight to the name: the user has already given consent by asking.
-            _face_dialogue.state = face_registration.AWAITING_NAME
-            _face_dialogue._asked_at = _face_dialogue._clock()
-        logger.info(f"[VOICE_SM] MANUAL_REGISTRATION faces={_n_faces} STATE={_assistant.state}")
-        manager.tts_mixer.generate_speech(response_text, urgency=2,
-                                          kind=speech_arbiter.INTERACTION)
-        return {"response": response_text, "state": _assistant.state,
-                "faces_visible": _n_faces}
-
-    # VOICE-06: natural-language voice settings, spoken the way people actually say them.
-    _voice_reply = _try_voice_setting(_q)
-    if _voice_reply is not None:
-        logger.info(f"[VOICE_SM] VOICE_SETTING cmd={_q!r} reply={_voice_reply!r}")
-        manager.tts_mixer.generate_speech(_voice_reply, urgency=2,
-                                          kind=speech_arbiter.INTERACTION)
-        return {"response": _voice_reply, "state": _assistant.state}
-
-    # VOICE-05: the startup menu and the navigation/settings/help commands (PART 4).
-    #
-    # Placed immediately after the face dialogue and ahead of every other branch for the same
-    # reason that one is first: these are short, ordinary words ("start", "no", "fast") that the
-    # generative catch-all at the bottom would happily answer as though they were questions.
-    _cmd = query_lower.strip().strip(".!?")
-    if any(k in _cmd for k in ("start navigation", "begin navigation", "navigate",
-                               "start walking")) or _cmd in ("start", "go", "begin"):
-        if _assistant.navigation_running:
-            response_text = assistant_state.NAV_ALREADY_TEXT
-        else:
-            _assistant.start_navigation()
-            response_text = assistant_state.NAV_STARTED_TEXT
-        logger.info(f"[VOICE_SM] ACTION=start_navigation STATE={_assistant.state}")
-        manager.tts_mixer.generate_speech(response_text, urgency=2,
-                                          kind=speech_arbiter.INTERACTION)
-        return {"response": response_text, "state": _assistant.state}
-
-    elif any(k in _cmd for k in ("stop navigation", "pause navigation", "stop navigating")):
-        _assistant.stop_navigation()
-        response_text = "Navigation stopped. Say start navigation when you are ready."
-        logger.info(f"[VOICE_SM] ACTION=stop_navigation STATE={_assistant.state}")
-        manager.tts_mixer.generate_speech(response_text, urgency=2,
-                                          kind=speech_arbiter.INTERACTION)
-        return {"response": response_text, "state": _assistant.state}
-
-    elif any(k in _cmd for k in ("change settings", "open settings", "settings",
-                                 "voice settings")):
-        _assistant.open_settings()
-        response_text = assistant_state.SETTINGS_OPEN_TEXT
-        logger.info(f"[VOICE_SM] ACTION=open_settings STATE={_assistant.state}")
-        manager.tts_mixer.generate_speech(response_text, urgency=2,
-                                          kind=speech_arbiter.INTERACTION)
-        return {"response": response_text, "state": _assistant.state}
-
-    elif any(k in _cmd for k in ("what can you do", "what commands", "help me",
-                                 "available commands")) or _cmd == "help":
-        response_text = assistant_state.HELP_TEXT
-        logger.info(f"[VOICE_SM] ACTION=help STATE={_assistant.state}")
-        manager.tts_mixer.generate_speech(response_text, urgency=2,
-                                          kind=speech_arbiter.INTERACTION)
-        return {"response": response_text, "state": _assistant.state}
-
-    # In the settings menu, a bare "speech speed" / "slow" / "fast" is an answer, not a query.
-    elif _assistant.state == assistant_state.SETTINGS_MENU:
-        _reply = _handle_settings_answer(_cmd)
-        logger.info(f"[VOICE_SM] ACTION=settings_answer STATE={_assistant.state} reply={_reply!r}")
-        manager.tts_mixer.generate_speech(_reply, urgency=2, kind=speech_arbiter.INTERACTION)
-        return {"response": _reply, "state": _assistant.state}
-
-    if "enable privacy mode" in query_lower:
-        g_privacy_mode = True
-        response_text = "Enabling Local-Only Privacy Mode."
-        secret = os.environ["IPC_SECRET"]
-        sock = std_socket.socket(std_socket.AF_INET, std_socket.SOCK_DGRAM)
-        sock.sendto(f"AUTH {secret}|PRIVACY_ON".encode('utf-8'), ("127.0.0.1", 5557))
-        sock.close()
-    # VOICE-01: the wake acknowledgement. Handled FIRST so it can never reach the intent router's
-    # generative catch-all, which would send "__wake_ack__" to an LLM and answer it.
-    elif payload.query.strip() == "__wake_ack__":
-        # VOICE-03: the wake phrase enters a real LISTENING state, it does not merely say a word
-        # and carry on navigating. `holds_floor` is now true, so the command that follows is
-        # dispatched by mic_listener whether or not the user repeats the wake phrase.
-        _assistant.wake()
-        response_text = assistant_state.ACK_TEXT
-        logger.info(f"[VOICE_SM] WAKE_WORD_DETECTED -> LISTENING_STARTED "
-                    f"STATE={_assistant.state} holds_floor={_assistant.holds_floor}")
-    elif "disable privacy mode" in query_lower:
-        g_privacy_mode = False
-        response_text = "Disabling Privacy Mode."
-        # Send UDP command to C++ immediately
-        secret = os.environ["IPC_SECRET"]
-        sock = std_socket.socket(std_socket.AF_INET, std_socket.SOCK_DGRAM)
-        sock.sendto(f"AUTH {secret}|PRIVACY_OFF".encode('utf-8'), ("127.0.0.1", 5557))
-        sock.close()
-    # Feature-request addition: "100% voice-driven" settings — language, voice gender, speaking
-    # rate, verbosity. Each reuses the exact same TTSMixer/manager methods the REST endpoints
-    # above call, so a spoken command and a dashboard click produce identical, identically-
-    # validated results rather than two parallel implementations that could drift apart.
-    # Sequential elif like the rest of this dispatcher: a single utterance carrying two intents
-    # at once ("switch to Hindi with a male voice") only acts on whichever branch matches first,
-    # the same limitation every other branch here already has — not a new gap this introduces.
-    elif any(phrase in query_lower for phrase in
-             ("switch to", "change language to", "speak in", "set language to", "navigate in")) and \
-            any(name.lower() in query_lower for name in TTSMixer.INDIC_LANGUAGES.values()):
-        matched_name = next(
-            (name for name in TTSMixer.INDIC_LANGUAGES.values() if name.lower() in query_lower),
-            "English",
-        )
-        resolved = TTSMixer.resolve_language(matched_name)
-        manager.preferred_language = resolved
-        response_text = f"Language switched to {TTSMixer.INDIC_LANGUAGES.get(resolved, resolved)}."
-    elif any(phrase in query_lower for phrase in
-             ("male voice", "female voice", "use a male", "use a female",
-              "switch to male", "switch to female")):
-        gender = "female" if "female" in query_lower else "male"
-        result = manager.tts_mixer.set_voice_profile(gender=gender)
-        # Say so out loud if it didn't actually take effect — "Switching to a male voice" when
-        # nothing changed is exactly the kind of confident-sounding-but-false response this
-        # dispatcher should never produce, spoken or not.
-        no_engine = any("saved and will take effect" in w for w in result["warnings"])
-        if result["applied"] and not no_engine:
-            response_text = f"Switching to a {gender} voice."
-        elif result["applied"] and no_engine:
-            response_text = f"No voice engine is active right now, so I've saved {gender} for later."
-        else:
-            response_text = "; ".join(result["warnings"]) or "Could not change voice."
-    # SPEECH-02: speed and verbosity by voice.
-    #
-    # `set_voice_profile(gender, rate, verbosity)` already supported both; only gender was
-    # reachable by speech, so a user could not change the one setting they are most likely to
-    # want changed while walking. Adjusting by RELATIVE STEP rather than absolute value, because
-    # "speak slower" is a thing a person says and "set rate to 130 words per minute" is not.
-    #
-    # There is deliberately no pitch or tone intent: pyttsx3's SAPI5 driver exposes no pitch
-    # property at all (see set_voice_profile's docstring), so a "deeper voice" command could only
-    # ever claim to have worked. Verbosity is what "tone" actually maps to here — how much the
-    # assistant says — and that is real.
-    elif any(phrase in query_lower for phrase in
-             ("speak faster", "talk faster", "speed up", "faster please",
-              "speak slower", "talk slower", "slow down", "slower please")):
-        faster = any(w in query_lower for w in ("faster", "speed up"))
-        # 20 wpm a step: perceptible immediately, and it takes several commands to reach an
-        # unusable extreme rather than one careless one.
-        step = 20 if faster else -20
-        current = getattr(manager.tts_mixer, "base_speech_rate", 150)
-        # Clamped to a range that stays intelligible at both ends. Below ~90 wpm speech drags
-        # badly enough to be its own hazard; above ~260 it stops being parseable while walking,
-        # which is the complaint SPEECH_RATE_WPM's default was lowered to address.
-        target = max(90, min(260, int(current) + step))
-        if target == current:
-            response_text = ("That is already as fast as I go." if faster
-                             else "That is already as slow as I go.")
-        else:
-            result = manager.tts_mixer.set_voice_profile(rate=target)
-            if result["applied"]:
-                response_text = "Speaking faster." if faster else "Speaking slower."
-            else:
-                response_text = "; ".join(result["warnings"]) or "Could not change my speed."
-    elif any(phrase in query_lower for phrase in
-             ("be brief", "be concise", "keep it short", "less detail", "shorter",
-              "more detail", "be descriptive", "tell me more", "explain more")):
-        concise = any(w in query_lower for w in
-                      ("brief", "concise", "short", "less detail"))
-        mode = "concise" if concise else "descriptive"
-        result = manager.tts_mixer.set_voice_profile(verbosity=mode)
-        if result["applied"]:
-            response_text = ("I'll keep it short." if concise
-                             else "I'll give you more detail.")
-        else:
-            response_text = "; ".join(result["warnings"]) or "Could not change how much I say."
-    elif any(phrase in query_lower for phrase in
-             ("speak faster", "speed up", "talk faster", "increase speed", "faster please")):
-        new_rate = min(400, manager.tts_mixer.base_speech_rate + 40)
-        result = manager.tts_mixer.set_voice_profile(rate=new_rate)
-        no_engine = any("saved and will take effect" in w for w in result["warnings"])
-        response_text = ("No voice engine is active right now, so the faster rate is saved for later."
-                          if no_engine else "Speaking faster.")
-    elif any(phrase in query_lower for phrase in
-             ("speak slower", "slow down", "talk slower", "decrease speed", "slower please")):
-        new_rate = max(80, manager.tts_mixer.base_speech_rate - 40)
-        result = manager.tts_mixer.set_voice_profile(rate=new_rate)
-        no_engine = any("saved and will take effect" in w for w in result["warnings"])
-        response_text = ("No voice engine is active right now, so the slower rate is saved for later."
-                          if no_engine else "Speaking slower.")
-    elif any(phrase in query_lower for phrase in
-             ("be concise", "concise mode", "keep it short", "be brief", "less detail")):
-        manager.tts_mixer.set_voice_profile(verbosity="concise")
-        response_text = "Switching to concise mode."
-    elif any(phrase in query_lower for phrase in
-             ("be descriptive", "descriptive mode", "more detail", "be more detailed")):
-        manager.tts_mixer.set_voice_profile(verbosity="descriptive")
-        response_text = "Switching to descriptive mode."
-    elif "why" in query_lower:
-        response_text = manager.xai.query_why()
-    elif any(phrase in query_lower for phrase in
-             ("how do you", "how does", "what can you", "explain yourself", "manual", "help me use")):
-        # Feature 86: Interactive Voice Manual — the system teaches itself to the user.
-        response_text = manager.rag_orchestrator.interactive_voice_manual(payload.query)
-    elif " then " in query_lower and any(v in query_lower for v in ("go", "walk", "find", "get")):
-        # Feature 96: a chained physical goal ("go to the kitchen then find my mug").
-        steps = manager.planner.plan(payload.query)
-        if steps:
-            response_text = (f"Plan set: {len(steps)} steps. Starting with "
-                             f"{steps[0]['action']} {steps[0]['target']}.")
-        else:
-            response_text = "I could not turn that into steps I can follow."
-    elif "take me back" in query_lower or "waypoint" in query_lower:
-        # Feature 116: walk the audio-tactile breadcrumb trail back.
-        response_text = manager.routing_engine.bearing_to_waypoint((0.0, 0.0))["instruction"]
-    elif "where" in query_lower:
-        # Extract object name simply (assuming "Where is my X" or "Where is the X")
-        words = query_lower.split()
-        obj = words[-1].strip('?.') if words else "object"
-        response_text = manager.rag_orchestrator.query_object(obj)
-    elif "describe" in query_lower or "look like" in query_lower:
-        # MOCK-02: describe what the camera ACTUALLY sees.
-        #
-        # This used to answer with a fixed list — ["modern room", "bright lighting", "furniture"] —
-        # so a blind user asking "what does this look like?" got a confident description of a room
-        # that was not the one they were standing in, whatever the camera was pointed at. A wrong
-        # answer delivered fluently is worse than no answer, because there is no way for this user
-        # to check it. If the pipeline has not produced a scene yet, say so.
-        _cues = manager.last_visual_cues
-        _cue_age = time.time() - manager.last_visual_cues_ts if manager.last_visual_cues_ts else None
-        if _cues and _cue_age is not None and _cue_age < 10.0:
-            response_text = manager.routing_engine.generative_aesthetic_description(_cues)
-        else:
-            response_text = ("I cannot describe the scene right now — the camera has not sent me "
-                             "a recent view.")
-    else:
-        response_text = zero_shot_fallback_agent("Current environment", payload.query)
-        
-    print(f"[XAI Voice Response] {response_text}")
-    # Play it out loud through the Windows audio device!
-    manager.tts_mixer.play_spatial_audio(response_text)
-    
-    return {"response": response_text}
+# Guidance, spatial, and voice routes live in routers/{navigation,spatial,voice}.py and call into main helpers above.
 
 # =============================================================================
 # BLUEPRINT PART 2 REST SURFACES
@@ -3581,456 +3032,21 @@ async def julia_request(payload: dict, timeout_ms: int = 150) -> dict:
             socket.close()
 
 
-class PhysicsRequest(BaseModel):
-    type: str
-    params: dict = {}
+async def physics_request(payload: dict, timeout_ms: int = 150) -> dict:
+    """Primary physics dispatcher: in-process NumPy by default, optional Julia ZMQ fallback."""
+    if PHYSICS_BACKEND == "julia":
+        return await julia_request(payload, timeout_ms=timeout_ms)
+    return physics_engine.dispatch(payload)
 
 
-@app.post("/api/physics", dependencies=[Depends(verify_api_key)])
-async def physics(payload: PhysicsRequest):
-    """S1: direct access to the Julia physics tier.
-
-    Exposes the nine functions that were implemented in `kalman_physics.jl` but had no dispatch
-    branch — blueprint features 44, 47, 49, 50, 51, 52, 53, 54, 56, 57. Accepted `type` values
-    mirror `bridge.jl`: trailer_swing, slipperiness, hidden_threats, safest_grid,
-    bounce_trajectory, erratism_score, gap_exploitation, limb_extension, bbox_flexibility,
-    linear_trajectory, crowd_nav.
-    """
-    result = await julia_request({"type": payload.type, **payload.params}, timeout_ms=1000)
-    if result.get("status") in ("unavailable", "timeout"):
-        raise HTTPException(
-            status_code=503,
-            detail=f"Julia physics tier is {result['status']}. Start it with: julia bridge.jl",
-        )
-    return result
-
-
-class GoalRequest(BaseModel):
-    goal: str
-
-
-@app.post("/api/plan_goal", dependencies=[Depends(verify_api_key)])
-async def plan_goal(payload: GoalRequest):
-    """Feature 96: decompose a spoken multi-step goal and start executing it."""
-    steps = manager.planner.plan(payload.goal)
-    if not steps:
-        return {"steps": [], "spoken": "I could not turn that into steps I can follow."}
-    first = steps[0]
-    spoken = f"Plan set: {len(steps)} step{'s' if len(steps) != 1 else ''}. Starting with {first['action']} {first['target']}."
-    manager.tts_mixer.play_spatial_audio(spoken, urgency=2)
-    return {"steps": steps, "spoken": spoken}
-
-
-@app.get("/api/plan_status", dependencies=[Depends(verify_api_key)])
-async def plan_status():
-    """Feature 96: what is the assistant currently trying to do?"""
-    return {"steps": manager.planner.steps, "current": manager.planner.current_step(),
-            "suspended": manager.planner.suspended}
-
-
-class WaypointRequest(BaseModel):
-    label: str
-    x: float = 0.0
-    y: float = 0.0
-    heading_deg: float = 0.0
-
-
-@app.post("/api/waypoint", dependencies=[Depends(verify_api_key)])
-async def drop_waypoint(payload: WaypointRequest):
-    """Feature 116: leave an audio-tactile breadcrumb at the current position."""
-    waypoint = manager.routing_engine.drop_waypoint(
-        payload.label, (payload.x, payload.y), payload.heading_deg
-    )
-    manager.tts_mixer.play_spatial_audio(f"Waypoint dropped: {payload.label}.", urgency=1)
-    return {"waypoint": waypoint}
-
-
-@app.get("/api/waypoint/bearing", dependencies=[Depends(verify_api_key)])
-async def waypoint_bearing(x: float = 0.0, y: float = 0.0, label: str = ""):
-    """Feature 116: bearing and distance back to a breadcrumb, with its drift estimate."""
-    result = manager.routing_engine.bearing_to_waypoint((x, y), label)
-    manager.tts_mixer.play_spatial_audio(result["instruction"], urgency=2)
-    return result
-
-
-class TraversalRecord(BaseModel):
-    origin: str
-    destination: str
-
-
-@app.post("/api/record_traversal", dependencies=[Depends(verify_api_key)])
-async def record_traversal(payload: TraversalRecord):
-    """Feature 113 (S6): mark a journey as completed, which is what earns route familiarity.
-
-    Called when the user actually arrives, not on every frame — standing still in a doorway must
-    not train the system to go quiet.
-    """
-    count = manager.independence_mode.record_traversal(payload.origin, payload.destination)
-    return {
-        "traversals": count,
-        "suppressing": manager.independence_mode.should_suppress_guidance(
-            payload.origin, payload.destination),
-        "status": manager.independence_mode.status(payload.origin, payload.destination),
-    }
-
-
-class PoetRequest(BaseModel):
-    image_b64: str = ""
-    scene_tags: list = []
-
-
-@app.post("/api/describe_scene", dependencies=[Depends(verify_api_key)])
-async def describe_scene(payload: PoetRequest, mode: str = "poet"):
-    """Feature 124 (S9): Generative Aesthetic Description — Poet Mode.
-
-    Prefers the VLM when a frame and weights are both available, because a description built from
-    actual pixels beats one built from a tag list. Falls back to the tag-based LLM path, then to
-    a deterministic sentence. Every layer is real output; none of them claims to have seen
-    something it did not.
-    """
-    loop = asyncio.get_running_loop()
-
-    frame = _decode_b64_frame(payload.image_b64)
-    if frame is not None and getattr(manager.cognitive_vision, "vlm_loaded", False):
-        description = await loop.run_in_executor(
-            None, manager.cognitive_vision.describe_scene_poetically, frame)
-        source = "vlm"
-    else:
-        description = await loop.run_in_executor(
-            None, manager.routing_engine.generative_aesthetic_description,
-            payload.scene_tags or ["open space"])
-        source = "llm" if manager.routing_engine.llm else "template"
-
-    manager.tts_mixer.play_spatial_audio(description, urgency=1)
-    return {"mode": mode, "description": description, "source": source}
-
-
-class ManualQuery(BaseModel):
-    question: str
-
-
-@app.post("/api/manual", dependencies=[Depends(verify_api_key)])
-async def voice_manual(payload: ManualQuery):
-    """Feature 86: the system answers questions about itself from its own documentation."""
-    loop = asyncio.get_running_loop()
-    answer = await loop.run_in_executor(
-        None, manager.rag_orchestrator.interactive_voice_manual, payload.question
-    )
-    manager.tts_mixer.play_spatial_audio(answer, urgency=1)
-    return {"answer": answer}
-
-
-class CrossLingualQuery(BaseModel):
-    query: str
-    source_lang: str = "auto"
-
-
-@app.post("/api/cross_lingual_query", dependencies=[Depends(verify_api_key)])
-async def cross_lingual_query(payload: CrossLingualQuery):
-    """Feature 88: query in any supported language against the English memory store."""
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(
-        None, manager.rag_orchestrator.cross_lingual_query, payload.query, payload.source_lang
-    )
-
-
-class MoodQuery(BaseModel):
-    mood: str
-    n_results: int = 3
-
-
-@app.post("/api/mood_recall", dependencies=[Depends(verify_api_key)])
-async def mood_recall(payload: MoodQuery):
-    """Feature 91: retrieve memories aligned with the user's current emotional state."""
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(
-        None, manager.rag_orchestrator.emotionally_aligned_recall, payload.mood, payload.n_results
-    )
-
-
-@app.get("/api/temporal_changes", dependencies=[Depends(verify_api_key)])
-async def temporal_changes(window_days: float = 14.0):
-    """Feature 89: what has changed in the environment inside the window."""
-    return {"window_days": window_days,
-            "changes": manager.rag_orchestrator.temporal_summary(window_days)}
-
-
-class TemporalObservation(BaseModel):
-    entity: str
-    location: str
-    state: str = "present"
-
-
-@app.post("/api/temporal_observation", dependencies=[Depends(verify_api_key)])
-async def temporal_observation(payload: TemporalObservation):
-    """Feature 89: record an (entity, place, state) edge into the temporal knowledge graph."""
-    manager.rag_orchestrator.record_temporal_observation(
-        payload.entity, payload.location, payload.state
-    )
-    return {"status": "recorded",
-            "history": manager.rag_orchestrator.describe_change(payload.entity, payload.location)}
-
-
-@app.get("/api/drift_heatmap", dependencies=[Depends(verify_api_key)])
-async def drift_heatmap():
-    """Feature 109: where the model performs worst, worst cell first."""
-    return {"cells": manager.drift_monitor.heatmap()}
-
-
-class RouteCritiqueRequest(BaseModel):
-    destination: str
-    current_location: str = "front_door"
-    objective: str = "SAFEST"
-    weather: str = "clear"
-
-
-@app.post("/api/route_critique", dependencies=[Depends(verify_api_key)])
-async def route_critique(payload: RouteCritiqueRequest):
-    """Feature 97: the Devil's Advocate attacks the proposed route before the user walks it."""
-    path = manager.routing_engine.full_path(
-        payload.current_location, payload.destination, payload.objective
-    )
-    if not path:
-        return {"path": [], "objections": ["I cannot find a route to critique."],
-                "recommendation": "reconsider"}
-    critique = manager.devils_advocate.critique(
-        path, graph=manager.routing_engine.graph, weather=payload.weather
-    )
-    critique["path"] = path
-    # Feature 121: the same route, expressed in touchable landmarks.
-    critique["landmark_route"] = manager.routing_engine.semantic_landmark_route(path)
-    return critique
-
-
-class MicroBranchRequest(BaseModel):
-    current_node: str
-    destination: str
-    blocked_from: str
-    blocked_to: str
-    objective: str = "SAFEST"
-
-
-@app.post("/api/micro_branch", dependencies=[Depends(verify_api_key)])
-async def micro_branch(payload: MicroBranchRequest):
-    """Feature 120: the path is blocked — offer real alternatives rather than just stopping."""
-    result = manager.routing_engine.micro_branch(
-        payload.current_node, payload.destination,
-        (payload.blocked_from, payload.blocked_to), payload.objective
-    )
-    manager.tts_mixer.play_spatial_audio(result["spoken"], urgency=4)
-    return result
-
-
-class PlatoonRequest(BaseModel):
-    x: float = 0.0
-    y: float = 0.0
-    speed_mps: float = 1.2
-    peers: list = []
-
-
-@app.post("/api/platoon_step", dependencies=[Depends(verify_api_key)])
-async def platoon_step(payload: PlatoonRequest):
-    """Feature 123: keep a walking group in formation, and catch anyone falling behind."""
-    result = manager.routing_engine.platoon_step(
-        (payload.x, payload.y), payload.peers, payload.speed_mps
-    )
-    if result.get("stragglers"):
-        manager.tts_mixer.play_spatial_audio(result["spoken"], urgency=4)
-    return result
-
-
-class CalendarRequest(BaseModel):
-    events: list = []
-
-
-@app.post("/api/workspace_schedule", dependencies=[Depends(verify_api_key)])
-async def workspace_schedule(payload: CalendarRequest):
-    """Feature 128: turn the calendar into a leave-now instruction."""
-    result = manager.routing_engine.workspace_orchestration(payload.events)
-    if result.get("leave_now"):
-        manager.tts_mixer.play_spatial_audio(result["spoken"], urgency=3)
-    return result
-
-
-class SolarHeadingRequest(BaseModel):
-    image_b64: str = ""
-    latitude: float
-    longitude: float
-
-
-@app.post("/api/solar_heading", dependencies=[Depends(verify_api_key)])
-async def solar_heading(payload: SolarHeadingRequest):
-    """Feature 34: recover true north from the sun and a shadow, with no compass or network."""
-    frame = _decode_b64_frame(payload.image_b64)
-    loop = asyncio.get_running_loop()
-    result = await loop.run_in_executor(
-        None, perception.solar_shadow_heading, frame, payload.latitude, payload.longitude, None
-    )
-    if result["usable"]:
-        manager.tts_mixer.play_spatial_audio(result["note"], urgency=2)
-    return result
-
-
-class FrameAnalysisRequest(BaseModel):
-    image_b64: str
-    mode: str                       # ocr | transit | shelf | pills | stairs | hand | glare | weather
-    target: str = ""                # shelf: product name; hand: unused
-    expected_count: int | None = None
-    known_routes: list = []
-    target_bbox: list = []          # hand: [x, y, w, h]
-
-
-@app.post("/api/analyze_frame", dependencies=[Depends(verify_api_key)])
-async def analyze_frame(payload: FrameAnalysisRequest):
-    """On-demand single-frame perception.
-
-    Features 31 (stairs), 35 (hand guidance), 37 (OCR), 41 (glare), 39 (weather),
-    126 (transit), 133 (shelf), 134 (pill count). One route because they share the same
-    request shape and the same "decode, run off the event loop, speak the result" plumbing;
-    keeping them separate would have duplicated that four times.
-    """
-    frame = _decode_b64_frame(payload.image_b64)
-    if frame is None:
-        raise HTTPException(status_code=400, detail="image_b64 did not decode to an image")
-
-    loop = asyncio.get_running_loop()
-    mode = payload.mode.strip().lower()
-
-    if mode == "ocr":
-        result = await loop.run_in_executor(None, perception.ocr_in_the_wild, frame)
-        spoken = result.get("text") or result.get("note", "")
-    elif mode == "transit":
-        result = await loop.run_in_executor(
-            None, perception.read_bus_number, frame, payload.known_routes)
-        spoken = result["announcement"]
-    elif mode == "shelf":
-        if not payload.target:
-            raise HTTPException(status_code=400, detail="shelf mode requires 'target'")
-        result = await loop.run_in_executor(None, perception.shelf_scan, frame, payload.target)
-        spoken = result["instruction"]
-    elif mode == "pills":
-        result = await loop.run_in_executor(
-            None, perception.count_pills, frame, payload.expected_count)
-        spoken = result["message"]
-    elif mode == "stairs":
-        result = await loop.run_in_executor(None, perception.staircase_metronome, frame)
-        spoken = result["instruction"]
-    elif mode == "hand":
-        if len(payload.target_bbox) != 4:
-            raise HTTPException(status_code=400, detail="hand mode requires target_bbox [x,y,w,h]")
-        result = await loop.run_in_executor(
-            None, perception.micro_navigation, frame, tuple(payload.target_bbox))
-        spoken = result["instruction"]
-    elif mode == "glare":
-        _, result = await loop.run_in_executor(None, perception.reduce_glare, frame)
-        spoken = ("Glare reduced." if result["usable"]
-                  else "The sun is in the lens; I cannot see reliably right now.")
-    elif mode == "weather":
-        _, result = await loop.run_in_executor(None, perception.remove_weather_artifacts, frame)
-        spoken = ("Rain or snow artefacts filtered." if result["applied"]
-                  else "No weather artefacts in view.")
-    else:
-        raise HTTPException(status_code=400, detail=f"Unknown mode '{payload.mode}'")
-
-    # Pill counting is the one mode where a wrong answer is a medical harm, so it is spoken at
-    # the urgency that guarantees delivery even under cognitive load.
-    urgency = 5 if (mode == "pills" and result.get("matches_expected") is False) else 2
-    if spoken:
-        manager.tts_mixer.play_spatial_audio(spoken, urgency=urgency)
-
-    return {"mode": mode, "result": result, "spoken": spoken}
-
-# ---------------------------------------------------------------------------
-# FACE RECOGNITION — Caregiver REST endpoints
-# These proxy to the face_recognition_service (:8001) over HTTP.
-# Require the same Bearer DASHBOARD_API_KEY as all other /api/* routes.
-# ---------------------------------------------------------------------------
-
-class FaceEnrollRequest(BaseModel):
-    frame_b64: str      # base64 JPEG from camera
-    name: str
-    intro_text: str = ""
-
-
-async def _face_svc_post(path: str, payload: dict) -> dict:
-    """POST to the face recognition sidecar and return its JSON."""
-    try:
-        import httpx
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            resp = await client.post(
-                f"{_FACE_REC_URL}{path}",
-                json=payload,
-                headers={"Authorization": f"Bearer {ipc_secret}"},
-            )
-            return resp.json()
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=f"Face recognition service unavailable: {exc}"
-        )
-
-
-@app.post("/api/face/enroll", dependencies=[Depends(verify_api_key)])
-async def face_enroll(payload: FaceEnrollRequest):
-    """Passively enroll the largest face in the supplied frame.
-
-    The person is created with approved=False (caregiver must call
-    /api/face/approve/{pid} before the system will announce their name).
-    This closes the elder-impersonation vector documented in INTEGRATION.md §4.
-    """
-    if not _FACE_REC_ENABLED:
-        raise HTTPException(status_code=503, detail="Face recognition service is disabled (FACE_REC_ENABLED not set).")
-    result = await _face_svc_post("/enroll", {
-        "frame_b64": payload.frame_b64,
-        "name": payload.name,
-        "intro_text": payload.intro_text,
-    })
-    return result
-
-
-@app.post("/api/face/approve/{pid}", dependencies=[Depends(verify_api_key)])
-async def face_approve(pid: str):
-    """Caregiver-only: approve a provisionally-enrolled person.
-
-    After approval the system may announce the person's name.
-    Before approval it will only say 'you have met this person before'.
-    """
-    if not _FACE_REC_ENABLED:
-        raise HTTPException(status_code=503, detail="Face recognition service is disabled.")
-    try:
-        import httpx
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            resp = await client.post(
-                f"{_FACE_REC_URL}/approve/{pid}",
-                headers={"Authorization": f"Bearer {ipc_secret}"},
-            )
-            return resp.json()
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Face recognition service unavailable: {exc}")
-
-
-@app.get("/api/face/gallery", dependencies=[Depends(verify_api_key)])
-async def face_gallery():
-    """List all persons currently in the face recognition gallery."""
-    if not _FACE_REC_ENABLED:
-        return {"persons": [], "note": "Face recognition service disabled."}
-    try:
-        import httpx
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            resp = await client.get(
-                f"{_FACE_REC_URL}/gallery",
-                headers={"Authorization": f"Bearer {ipc_secret}"},
-            )
-            return resp.json()
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Face recognition service unavailable: {exc}")
+# Physics, planning, waypoints, perception analysis, and face routes live in routers/{spatial,navigation,face}.py.
 
 
 async def memory_cleanup_loop():
     while True:
         await asyncio.sleep(86400) # Every 24 hours
         try:
-            manager.rag_orchestrator.forgetting_curve_cleanup()
+            await asyncio.to_thread(manager.rag_orchestrator.forgetting_curve_cleanup)
             print("[RAG] Background memory cleanup complete.")
         except Exception as e:
             print(f"[RAG] Cleanup error: {e}")
@@ -4086,7 +3102,11 @@ async def vision_capture_loop():
             # about to process, not the one before it.
             manager.poll_phone_streams()
 
-            frame = source.read()
+            # Offload blocking WebcamSource.read() onto worker thread; keep ZMQ PhoneBridgeSource on loop thread.
+            if getattr(source, "name", "") == "webcam":
+                frame = await asyncio.to_thread(source.read)
+            else:
+                frame = source.read()
             if frame is None:
                 # 2 ms, not 33 ms: a source that has a frame ready must not wait a frame period to
                 # be noticed, because that delay is added to an age that is already ~100 ms.
@@ -4179,42 +3199,84 @@ async def _startup_greeting() -> None:
         logger.warning(f"[GREETING] Skipped: {type(e).__name__}: {e}")
 
 
-@app.on_event("startup")
+_background_tasks: set[asyncio.Task] = set()
+
+
+def _track_task(coro, name: str | None = None) -> asyncio.Task:
+    task = asyncio.create_task(coro, name=name)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task
+
+
 async def startup_event():
+    mgr = get_manager()
     print("========================================")
     print(" BLIND ASSISTANT SYSTEM STARTUP         ")
     print("========================================")
+    from llm_factory import is_valid_api_key
     llm_key = os.environ.get("GOOGLE_API_KEY")
-    print(f" LLM Configured: {'Yes (Gemini)' if llm_key else 'No (Degraded CoT mode)'}")
+    llm_active = bool(getattr(mgr.routing_engine, "llm", None))
+    if is_valid_api_key(llm_key):
+        llm_status = "Yes (Gemini)"
+    elif llm_active:
+        llm_status = "Yes (Local Ollama)"
+    else:
+        llm_status = "No (Degraded offline/heuristic mode)"
+    print(f" LLM Configured: {llm_status}")
     print(f" Twilio SOS: {'Configured' if twilio_configured else 'Missing Credentials (Mock Mode)'}")
-    # UX-04: name the backend that actually loaded. This line hard-coded "YOLO11s/C++" and so
-    # reported the C++ core while the CUDA detector was doing the work — the banner is the first
-    # thing anyone reads at boot, and it was confidently wrong about the single most important
-    # thing on it. `vision_backend_name` is set by the selection chain in __init__.
-    _backend = getattr(manager, "vision_backend_name", "unknown")
-    _online = getattr(manager, "vision_engine_online", False)
+    # UX-04: name the backend that actually loaded.
+    _backend = getattr(mgr, "vision_backend_name", "unknown")
+    _online = getattr(mgr, "vision_engine_online", False)
     _labels = {"cpp-cpu": "Online (C++ core, CPU)",
                "gpu-cuda": "Online (GPU detector, CUDA)",
+               "gpu-coreml": "Online (GPU detector, CoreML)",
                "gpu-cpu": "Online (GPU detector, CPU fallback)",
                "mock-blind": "OFFLINE — detections will be empty"}
     print(f" Vision Engine: {_labels.get(_backend, 'Offline (Mock)') if _online else 'Offline (Mock)'}")
-    print(f" VLM State: {'Loaded (LLaVA v1.5)' if getattr(manager.cognitive_vision, 'vlm_loaded', False) else 'Offline'}")
-    # "Hardware Accel: Active" was true only for the CUDA path; the CPU backends were reporting
-    # acceleration they do not have.
-    print(f" Hardware Accel: {'Active (CUDA)' if _backend == 'gpu-cuda' else 'None (CPU)'}")
+    print(f" VLM State: {'Loaded (LLaVA v1.5)' if getattr(mgr.cognitive_vision, 'vlm_loaded', False) else 'Offline / Lazy'}")
+    if _backend == "gpu-cuda":
+        _hw_accel = "Active (CUDA)"
+    elif _backend == "gpu-coreml":
+        _hw_accel = "Active (CoreML)"
+    else:
+        _hw_accel = "None (CPU)"
+    print(f" Hardware Accel: {_hw_accel}")
     print("========================================")
-    
-    asyncio.create_task(zmq_hub_loop())
-    asyncio.create_task(rust_heartbeat_loop())
-    # BUG-53: without this the VisionSource seam is inert and the phone bridge cannot deliver a
-    # single frame. Returns immediately for sources that /ws/stream drives.
-    asyncio.create_task(vision_capture_loop())
-    asyncio.create_task(udp_telemetry_loop())
-    asyncio.create_task(audio_ingestion_loop())
-    asyncio.create_task(memory_cleanup_loop())
-    asyncio.create_task(system_log_tail_loop())
-    # UX-08: greet the user and hand them the controls.
-    asyncio.create_task(_startup_greeting())
+
+    _track_task(zmq_hub_loop(), "zmq_hub_loop")
+    _track_task(rust_heartbeat_loop(), "rust_heartbeat_loop")
+    _track_task(vision_capture_loop(), "vision_capture_loop")
+    _track_task(udp_telemetry_loop(), "udp_telemetry_loop")
+    _track_task(audio_ingestion_loop(), "audio_ingestion_loop")
+    _track_task(memory_cleanup_loop(), "memory_cleanup_loop")
+    _track_task(system_log_tail_loop(), "system_log_tail_loop")
+    _track_task(_startup_greeting(), "_startup_greeting")
+
+
+from contextlib import asynccontextmanager as _asynccontextmanager
+
+
+@_asynccontextmanager
+async def _app_lifespan(_app: FastAPI):
+    await startup_event()
+    try:
+        yield
+    finally:
+        for t in list(_background_tasks):
+            t.cancel()
+        if _background_tasks:
+            await asyncio.gather(*_background_tasks, return_exceptions=True)
+        _background_tasks.clear()
+        if _manager_instance is not None:
+            _manager_instance.shutdown()
+        try:
+            zmq_ctx.term()
+        except Exception:
+            pass
+
+
+app.router.lifespan_context = _app_lifespan
 
 def _send_audio_alert_to_cpp(command: str):
     """GAP-4 fix: Routes audio DSP emergency alerts to C++ VoiceGuidance via UDP :5557.
@@ -4261,46 +3323,47 @@ def _audio_should_emit(key: str, interval_s: float, value=None) -> bool:
 
 async def audio_ingestion_loop():
     if not HAS_PYAUDIO:
-        print("[Audio DSP] Skipping live microphone ingestion — pyaudio/portaudio not installed.")
-        return
+        try:
+            import sounddevice as _sd  # noqa: F401
+        except Exception:
+            print("[Audio DSP] Skipping live microphone ingestion — neither pyaudio nor sounddevice installed.")
+            return
     print("[Audio DSP] Starting live microphone ingestion...")
+    p = None
+    stream = None
+    sd_stream = None
     try:
         CHUNK = 1024
-        FORMAT = pyaudio.paFloat32
         CHANNELS = 1
         RATE = 44100
-        
-        # Phase 2: Wire environment calibration (Feature 50)
         manager.audio_processor.calibrate_environment(np.zeros(CHUNK, dtype=np.float32), RATE)
-        
-        p = pyaudio.PyAudio()
-        stream = p.open(format=FORMAT, channels=CHANNELS, rate=RATE, input=True, frames_per_buffer=CHUNK)
+
+        if HAS_PYAUDIO:
+            p = pyaudio.PyAudio()
+            stream = p.open(format=pyaudio.paFloat32, channels=CHANNELS, rate=RATE, input=True, frames_per_buffer=CHUNK)
+        else:
+            import sounddevice as _sd
+            sd_stream = _sd.InputStream(samplerate=RATE, channels=CHANNELS, dtype="float32", blocksize=CHUNK)
+            sd_stream.start()
+
         while True:
             try:
                 loop = asyncio.get_running_loop()
-                data = await loop.run_in_executor(None, stream.read, CHUNK, False)
-                audio_data = np.frombuffer(data, dtype=np.float32)
-                
-                # Phase 5: EEG focus throttling
+                if stream is not None:
+                    data = await loop.run_in_executor(None, stream.read, CHUNK, False)
+                    audio_data = np.frombuffer(data, dtype=np.float32)
+                else:
+                    raw_frames, _overflowed = await loop.run_in_executor(None, sd_stream.read, CHUNK)
+                    audio_data = np.asarray(raw_frames, dtype=np.float32).reshape(-1)
+
                 if manager.eeg:
                     eeg_state = manager.eeg.read_cognitive_state()
-                    if eeg_state and eeg_state["stress_warning"]:
-                        # Mute lower priority environmental warnings if user is highly focused/stressed
-                        manager.audio_processor.is_calibrated = False # Mocking a way to pause DSP
-                    else:
-                        manager.audio_processor.is_calibrated = True
-                
-                # Feature 77: Voice Activity Detection (VAD) / Anti-barging.
-                # This used to be a bare `rms > 0.05`, which cannot tell the user's voice from a
-                # passing bus — so the assistant muted itself in traffic, which is precisely
-                # where it must keep talking. `voice_activity_detection` additionally requires
-                # the energy to sit in the voice band with a speech-like zero-crossing rate.
+                    manager.audio_processor.is_calibrated = not (eeg_state and eeg_state["stress_warning"])
+
                 manager.user_is_speaking = manager.audio_processor.voice_activity_detection(
                     audio_data, RATE
                 )
 
-                # Feature 68: Wind Noise Cancellation. Announce the degradation rather than
-                # silently guessing from a buffeted signal (Degradation Principle 1).
                 stereo_pair = np.column_stack((audio_data, audio_data))
                 wind = manager.audio_processor.wind_level(stereo_pair, RATE)
                 if wind > 0.8:
@@ -4308,70 +3371,77 @@ async def audio_ingestion_loop():
                     if manager._frame_index % 300 == 0:
                         print(f"[Audio DSP] Heavy wind ({wind:.2f}) — acoustic warnings degraded.")
 
-                # Feature 63: Vocal Panic Detection
                 if manager.audio_processor.user_bio_vocal_panic_detection(audio_data, RATE):
                     await manager.broadcast_telemetry(json.dumps({"type": "governance_alert", "action": "SOS_DISPATCH"}))
-                    # GAP-4 fix: Also trigger C++ voice alert so the blind user hears it immediately
+                    manager.tts_mixer.play_spatial_audio(
+                        "Emergency. Distress detected. Contacting emergency contact now.",
+                        urgency=5, lang=manager.preferred_language,
+                    )
                     await loop.run_in_executor(None, _send_audio_alert_to_cpp, "SOS_ALERT")
-                    print("[Audio DSP] Panic detected — SOS alert sent to C++ voice engine.")
-                    
-                # Feature 66: Medical Distress Audio Detection
+
                 if manager.audio_processor.medical_distress_audio_detection(audio_data, RATE):
                     await manager.broadcast_telemetry(json.dumps({"type": "governance_alert", "action": "SOS_DISPATCH"}))
-                    # GAP-4 fix: Also trigger C++ voice alert
+                    manager.tts_mixer.play_spatial_audio(
+                        "Medical emergency detected. Stay still.",
+                        urgency=5, lang=manager.preferred_language,
+                    )
                     await loop.run_in_executor(None, _send_audio_alert_to_cpp, "EMERGENCY_DETECTED")
-                    print("[Audio DSP] Medical distress detected — emergency alert sent to C++ voice engine.")
-                    
-                # Feature 58: Doppler Shift. BUG-72 fixed the false-positive-on-noise bug (was
-                # reporting ~335 m/s, i.e. speed of sound, on a quiet desk). Deep-scan fix went
-                # further: doppler_shift_velocity_modeling now keeps a short rolling buffer
-                # internally (see its docstring in audio.py) so it can actually resolve a real,
-                # moderate approach speed instead of only ever reading 0 or near-max-speed — this
-                # call site itself didn't need to change, just the function it calls.
+
                 vel = manager.audio_processor.doppler_shift_velocity_modeling(audio_data, RATE, 400.0)
                 if vel > 5.0 and _audio_should_emit("doppler", 5.0, round(vel / 25.0)):
                     print(f"[Audio DSP] High speed object detected via Doppler: {vel:.1f} m/s")
-                    
-                # Feature 60: Acoustic SLAM. BUG-72 — this called acoustic_slam_mapping() on two
-                # consecutive slices of the SAME passively-recorded buffer as if one were a real
-                # emitted reference pulse. There is no pulse-emission subsystem anywhere in this
-                # repo to feed it a genuine emitted/echo pair, so it was really just measuring the
-                # buffer's own short-term autocorrelation and reporting the result as a wall
-                # distance — how a quiet desk produced "Wall/Obstacle very close at 0.01m" with
-                # nothing nearby. acoustic_slam_mapping() itself is fixed (direct-path exclusion +
-                # correlation-prominence gating) and unit-tested for when a real pulse source is
-                # wired in; per the Honesty pattern (DEMO_MODE, GAP-7), this call site stays off
-                # rather than fabricate distances from noise until that exists.
-                        
-                # Phase 2: Wire remaining Audio DSP orphaned functions
+
                 whisper_alert = manager.audio_processor.whisper_detection(audio_data, RATE)
-                if "WARNING" in whisper_alert:
-                    print(f"[Audio DSP] {whisper_alert}")
+                if "WARNING" in whisper_alert and _audio_should_emit("whisper", 5.0):
+                    manager.tts_mixer.play_spatial_audio(
+                        "Someone is speaking quietly nearby. Stay alert.",
+                        urgency=3, lang=manager.preferred_language,
+                    )
                     await loop.run_in_executor(None, _send_audio_alert_to_cpp, "WHISPER_DETECTED")
-                    
-                filtered_audio = manager.audio_processor.acoustic_honk_filtering(audio_data, RATE)
-                
+
+                manager.audio_processor.acoustic_honk_filtering(audio_data, RATE)
+
                 stereo_audio = np.column_stack((audio_data, audio_data))
-                if manager.audio_processor.deceptive_proxemics_tracker(stereo_audio, RATE)                         and _audio_should_emit("proxemics", 5.0):
-                    print("[Audio DSP] Proxemics Warning!")
+                if manager.audio_processor.deceptive_proxemics_tracker(stereo_audio, RATE) and _audio_should_emit("proxemics", 5.0):
+                    manager.tts_mixer.play_spatial_audio(
+                        "A person is following closely behind you.",
+                        urgency=3, lang=manager.preferred_language,
+                    )
                     await loop.run_in_executor(None, _send_audio_alert_to_cpp, "PROXIMITY_WARNING")
-                    
+
                 spec_result = manager.audio_processor.acoustic_material_spectrogram(audio_data, RATE)
                 if spec_result and _audio_should_emit(
                         "spectrogram", 0.25,
                         spec_result.get("material") if isinstance(spec_result, dict) else spec_result):
                     await manager.broadcast_telemetry(json.dumps({"type": "audio_spectrogram", "material": spec_result}))
-                    
+
                 manager.audio_processor.acoustic_footprint_biometrics(audio_data, RATE, {})
-                
+            except asyncio.CancelledError:
+                break
             except Exception as loop_e:
                 print(f"[Audio DSP Loop Error] {loop_e}")
-                
+
             await asyncio.sleep(0.01)
-    except ImportError:
-        print("[Audio DSP] pyaudio not installed. Skipping live audio ingestion.")
     except Exception as e:
         print(f"[Audio DSP] Microphone unavailable: {e}")
+    finally:
+        if sd_stream is not None:
+            try:
+                sd_stream.stop()
+                sd_stream.close()
+            except Exception:
+                pass
+        if stream is not None:
+            try:
+                stream.stop_stream()
+                stream.close()
+            except Exception:
+                pass
+        if p is not None:
+            try:
+                p.terminate()
+            except Exception:
+                pass
 
 class UDPProtocol(asyncio.DatagramProtocol):
     def datagram_received(self, data, addr):
@@ -4425,49 +3495,39 @@ class UDPProtocol(asyncio.DatagramProtocol):
             logger.error(f"[UDP Hub] Malformed datagram from {addr}: {type(e).__name__}: {e}")
 
 async def process_social_force(pedestrians):
-    # BUG-25 fix (same class as the Julia physics dispatch): req_socket.close() was only reached on
-    # the success path, leaking a socket per failed crowd-nav request.
     req_socket = None
     try:
-        req_socket = zmq_ctx.socket(zmq.REQ)
-        req_socket.setsockopt(zmq.LINGER, 0)
-        req_socket.connect("tcp://127.0.0.1:5555")
-
-        payload = {
-            "type": "crowd_nav",
-            "pedestrians": pedestrians
-        }
-        await req_socket.send_json(payload)
-        
-        if await req_socket.poll(1000):
+        payload = {"type": "crowd_nav", "pedestrians": pedestrians}
+        if PHYSICS_BACKEND != "julia":
+            reply = physics_engine.dispatch(payload)
+        else:
+            req_socket = zmq_ctx.socket(zmq.REQ)
+            req_socket.setsockopt(zmq.LINGER, 0)
+            req_socket.connect("tcp://127.0.0.1:5555")
+            await req_socket.send_json(payload)
+            if not await req_socket.poll(1000):
+                return
             reply = await req_socket.recv_json()
-            fx = reply.get("force_x", 0.0)
-            fy = reply.get("force_y", 0.0)
 
-            # Deep-scan fix: Julia's calculate_optimal_path already computes a steering
-            # instruction from BOTH fx and fy — including "Stop. Dense crowd ahead." when
-            # total_force_y < -1000.0 — and now sends it as "instruction" (previously computed
-            # and silently discarded on the Julia side; see bridge.jl). This used to re-derive a
-            # weaker approximation independently: only fx was ever checked, so a dense-crowd
-            # "stop" warning could not be produced here no matter what fy was, and the >200/< -200
-            # thresholds didn't match Julia's own >500/< -500. Prefer Julia's judgment; keep the
-            # old fx-only heuristic only as a fallback for a reply that omits the field.
-            instruction = reply.get("instruction")
-            if instruction and instruction not in ("Path clear. Continue straight.", "Maintain course."):
-                command = instruction
-            else:
-                command = ""
-                if fx > 200: command = "Keep slightly right. Crowd moving left."
-                elif fx < -200: command = "Keep slightly left. Crowd moving right."
-            
-            if command:
-                # BUG-35 follow-on: the C++ command listener now distinguishes machine tokens
-                # (SOS_ALERT, PRIVACY_ON, ...) from free prose. Prose must carry the SAY: prefix or
-                # it is treated as an unrecognised token and dropped rather than spoken.
-                secret = os.environ["IPC_SECRET"]
+        fx = reply.get("force_x", 0.0)
+        instruction = reply.get("instruction")
+        if instruction and instruction not in ("Path clear. Continue straight.", "Maintain course."):
+            command = instruction
+        else:
+            command = ""
+            if fx > 200:
+                command = "Keep slightly right. Crowd moving left."
+            elif fx < -200:
+                command = "Keep slightly left. Crowd moving right."
+
+        if command:
+            secret = os.environ.get("IPC_SECRET")
+            if secret:
                 sock = std_socket.socket(std_socket.AF_INET, std_socket.SOCK_DGRAM)
-                sock.sendto(f"AUTH {secret}|SAY:{command}".encode('utf-8'), ("127.0.0.1", 5557))
-                sock.close()
+                try:
+                    sock.sendto(f"AUTH {secret}|SAY:{command}".encode("utf-8"), ("127.0.0.1", 5557))
+                finally:
+                    sock.close()
                 print(f"[Social Force] Sent audio nudge: {command}")
     except Exception as e:
         print(f"[Social Force Error] {e}")
@@ -4536,10 +3596,11 @@ async def rust_heartbeat_loop():
     while True:
         try:
             ai_confidence = manager.last_ai_confidence
-            real_thermal = psutil.cpu_percent(interval=None) or 40.0
+            real_cpu_pct = psutil.cpu_percent(interval=None) or 0.0
+            real_thermal = _read_cpu_temp_c()
             battery_percent = _battery_percent(refresh=True)
 
-            # SC-02: Twilio Caregiver Webhook — moved from zmq_hub_loop (see docstring above).
+            # SC-02: Twilio Caregiver Webhook — non-blocking off the asyncio loop.
             if ai_confidence < 0.20:
                 lost_frames += 1
                 if lost_frames > 10:
@@ -4549,7 +3610,6 @@ async def rust_heartbeat_loop():
                     if account_sid and auth_token:
                         url = f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
                         data = urllib.parse.urlencode({
-                            # BUG-18 fix: unified on the same destination number as the SOS client.
                             "To": os.environ.get("EMERGENCY_CONTACT_NUMBER")
                                   or os.environ.get("TWILIO_TO_NUMBER", ""),
                             "From": os.environ.get("TWILIO_FROM_NUMBER", ""),
@@ -4559,7 +3619,7 @@ async def rust_heartbeat_loop():
                         auth_str = base64.b64encode(f"{account_sid}:{auth_token}".encode("utf-8")).decode("ascii")
                         req.add_header("Authorization", f"Basic {auth_str}")
                         try:
-                            urllib.request.urlopen(req, timeout=5.0)
+                            await asyncio.to_thread(urllib.request.urlopen, req, timeout=5.0)
                             print("[Rust Heartbeat] Caregiver SMS Sent via Twilio.")
                         except Exception as e:
                             print(f"[Rust Heartbeat] Failed to send Caregiver SMS: {e}")
@@ -4567,30 +3627,15 @@ async def rust_heartbeat_loop():
             else:
                 lost_frames = 0
 
-            # AR-01. `check_exclusive()` used to be called exactly once, inside the manager's
-            # constructor — before any source had started, when it was guaranteed to return "".
-            # The guard could never fire. This loop always runs, so the check lives here rather
-            # than in the capture loop, which only runs for pull-based sources.
             _exclusivity_ticks += 1
-            if _exclusivity_ticks % 5 == 0:                 # 2 s heartbeat -> every 10 s
+            if _exclusivity_ticks % 5 == 0:
                 _warning = manager.vision_sources.check_exclusive()
                 if _warning:
                     print(_warning)
 
-            # ADMIN-03: the "no link to Rust" bail-out USED TO BE HERE, above the packet.
-            #
-            # That single line is what made the guardian app's map depend on the governance
-            # daemon. With Rust down, this raised before `telemetry_packet` was even constructed,
-            # so the loop went straight to its reconnect handler and no position was ever
-            # broadcast — while the app held a perfectly healthy WebSocket and said "Connected".
-            #
-            # The packet is built from this process's own state (psutil, the phone's last fix,
-            # the vision source): none of it comes from Rust, and none of it needs Rust to be
-            # meaningful to a caregiver. So it is built and broadcast first, and the bail-out
-            # moved below the broadcast — where it still raises, still drives the reconnect, and
-            # no longer takes the map down with it.
             telemetry_packet = {
-                "thermal": real_thermal,
+                **({"thermal": real_thermal} if real_thermal is not None else {}),
+                "cpu_percent": round(real_cpu_pct, 1),
                 "ai_confidence": ai_confidence,
                 "privacy_mode": g_privacy_mode,
                 # LATENCY-02. These two were the literals 30 and 33.
@@ -4674,11 +3719,8 @@ async def rust_heartbeat_loop():
                 phone_state = _phone.governance_telemetry()
                 if phone_state:
                     telemetry_packet.update(phone_state)
-                    # ADMIN-02: the override above replaced the laptop reading with the phone's
-                    # own, so the provenance flag has to follow it. Keyed off the payload rather
-                    # than assumed: governance_telemetry() returns {} until a type-5 device-state
-                    # packet has actually arrived, and a phone that is streaming frames but has
-                    # not yet reported its battery must not be credited with one.
+                    if "cpu_temp_c" in phone_state:
+                        telemetry_packet["thermal"] = phone_state["cpu_temp_c"]
                     if "battery" in phone_state:
                         telemetry_packet["battery_source"] = "phone"
                 if _phone.is_stalled:
@@ -4717,6 +3759,7 @@ async def rust_heartbeat_loop():
             if motion["state"] != "unknown":
                 telemetry_packet["variance"] = motion["variance"]
             telemetry_packet["motion_state"] = motion["state"]
+            telemetry_packet["motion_state_detail"] = motion
 
             if manager.last_gps_fix:
                 # Rust reads these two flat keys (main.rs:303). Left exactly as they were — the
@@ -4880,7 +3923,7 @@ async def zmq_hub_loop():
             # Use actual CPU usage as proxy for thermal load, for the dashboard's mock-driven
             # cognitive_agents feed below (SC-02 caregiver webhook and the Rust send itself now
             # live in rust_heartbeat_loop(), driven by real per-frame data — see BUG-44 fix).
-            real_thermal = psutil.cpu_percent(interval=None) or 40.0
+            real_thermal = _read_cpu_temp_c() or 40.0
 
             # Phase 7: Dynamic Agent States based on context
             agent_label = msg.get("label", "unknown")
