@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useEscapeKey, useFocusTrap } from '../hooks/useDialogA11y';
 import { fmtElapsed } from '../lib/format';
 import type { DebriefData } from '../lib/types';
 import { DebriefLists } from './DebriefLists';
@@ -14,6 +15,7 @@ interface DebriefDialogProps {
 }
 
 export function DebriefDialog({ data, onClose }: DebriefDialogProps) {
+  const containerRef = useFocusTrap<HTMLDivElement>(true);
   const closeRef = useFocusOnMount<HTMLButtonElement>();
   useEscapeKey(onClose);
 
@@ -21,6 +23,7 @@ export function DebriefDialog({ data, onClose }: DebriefDialogProps) {
     <div className="scrim">
       <div
         className="dialog"
+        ref={containerRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="debrief-title"
@@ -66,23 +69,26 @@ export function DebriefDialog({ data, onClose }: DebriefDialogProps) {
 
 interface SosTakeoverProps {
   since: number;
-  audioPending: boolean;
-  onOpenAudio: () => void;
+  safeHavenPending: boolean;
+  onRouteSafeHaven: () => void;
   onDismiss: () => void;
 }
 
 export function SosTakeover({
   since,
-  audioPending,
-  onOpenAudio,
+  safeHavenPending,
+  onRouteSafeHaven,
   onDismiss,
 }: SosTakeoverProps) {
   const elapsed = useElapsed(since);
+  const containerRef = useFocusTrap<HTMLDivElement>(true);
   const dismissRef = useFocusOnMount<HTMLButtonElement>();
+  useEscapeKey(onDismiss);
 
   return (
     <div
       className="sos"
+      ref={containerRef}
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="sos-title"
@@ -104,12 +110,12 @@ export function SosTakeover({
         <button
           type="button"
           className="btn btn--tall btn--primary"
-          onClick={onOpenAudio}
-          disabled={audioPending}
-          aria-busy={audioPending}
+          onClick={onRouteSafeHaven}
+          disabled={safeHavenPending}
+          aria-busy={safeHavenPending}
         >
-          <Icon name="phone" size={17} />
-          {audioPending ? 'Connecting…' : 'Open two-way audio'}
+          <Icon name="route" size={17} />
+          {safeHavenPending ? 'Routing…' : 'Route to safe haven'}
         </button>
         <button
           type="button"
@@ -147,6 +153,7 @@ export function VoiceQueryDialog({
   onClose,
 }: VoiceQueryDialogProps) {
   const [value, setValue] = useState('');
+  const containerRef = useFocusTrap<HTMLFormElement>(true);
   const inputRef = useFocusOnMount<HTMLInputElement>();
   useEscapeKey(onClose);
 
@@ -154,6 +161,7 @@ export function VoiceQueryDialog({
     <div className="scrim">
       <form
         className="dialog"
+        ref={containerRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="voice-title"
@@ -241,14 +249,4 @@ function useFocusOnMount<T extends HTMLElement>() {
     ref.current?.focus();
   }, []);
   return ref;
-}
-
-function useEscapeKey(onEscape: () => void) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onEscape();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onEscape]);
 }

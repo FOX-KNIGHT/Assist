@@ -77,6 +77,7 @@ export function initialLiveState(seedLogs: LogEntry[] = []): LiveState {
 export type TelemetryEvent =
   | { kind: 'link'; link: LinkState; error: string | null }
   | { kind: 'log'; severity: Severity; text: string }
+  | { kind: 'frame'; url: string }
   | { kind: 'message'; raw: unknown };
 
 /* -------------------------------------------------------------------------
@@ -89,6 +90,8 @@ export function reduce(state: LiveState, event: TelemetryEvent, now = Date.now()
       return { ...state, link: event.link, error: event.error };
     case 'log':
       return { ...state, logs: appendLog(state.logs, event.severity, event.text, now) };
+    case 'frame':
+      return { ...state, videoFrame: event.url };
     case 'message':
       return applyMessage(state, event.raw, now);
   }
@@ -178,14 +181,22 @@ function applyTelemetry(
   data: Record<string, unknown>,
   now: number,
 ): LiveState {
-  // A pipeline fault packet carries nothing else worth reading.
+  // A pipeline fault packet carries fault status without wiping prior metrics.
   if (data.pipeline_fault) {
+    const detail = String(data.detail ?? 'unknown');
     return {
       ...state,
+      telemetry: { ...state.telemetry, pipelineFault: detail, updatedAt: now },
+      criticalAlert: {
+        id: now,
+        severity: 'critical',
+        message: `Vision pipeline fault: ${detail}`,
+        at: now,
+      },
       logs: appendLog(
         state.logs,
         'critical',
-        `Frame pipeline fault: ${data.detail ?? 'unknown'}`,
+        `Frame pipeline fault: ${detail}`,
         now,
       ),
     };
@@ -209,6 +220,20 @@ function applyTelemetry(
     logs = appendLog(logs, 'info', `Object detected: ${data.label}`, now);
   }
 
+  const rawMotion = data.motion_state;
+  const normalizedMotion =
+    typeof rawMotion === 'string'
+      ? rawMotion
+      : rawMotion && typeof rawMotion === 'object' && typeof (rawMotion as Record<string, unknown>).state === 'string'
+        ? String((rawMotion as Record<string, unknown>).state)
+        : state.telemetry.motionState;
+
+  const spatialBlock = data.spatial as Record<string, unknown> | undefined;
+  const spatialCount =
+    spatialBlock && Array.isArray(spatialBlock.objects)
+      ? spatialBlock.objects.length
+      : state.telemetry.spatialObjects;
+
   const prev = state.telemetry;
   const telemetry: Telemetry = {
     ...prev,
@@ -224,11 +249,14 @@ function applyTelemetry(
         : Boolean(data.intrinsics_derived),
     activeThreat: hasThreat,
     threatEvents: hasThreat ? prev.threatEvents + 1 : prev.threatEvents,
-    detections: readDetections(data.detections),
+    detections: data.detections !== undefined ? readDetections(data.detections) : prev.detections,
     frameWidth: numberOr(data.frame_width, prev.frameWidth),
     frameHeight: numberOr(data.frame_height, prev.frameHeight),
     lastLabel: (data.label as string | undefined) ?? prev.lastLabel,
     updatedAt: now,
+    motionState: normalizedMotion,
+    pipelineFault: null,
+    spatialObjects: spatialCount,
   };
 
   const agents = data.cognitive_agents
@@ -258,10 +286,11 @@ function applyTelemetry(
 
 /** The minimum of WebSocket this client uses. Lets a test supply a plain object. */
 export interface TelemetrySocket {
+  binaryType?: BinaryType;
   onopen: ((ev: unknown) => void) | null;
   onclose: ((ev: { code?: number }) => void) | null;
   onerror: ((ev: unknown) => void) | null;
-  onmessage: ((ev: { data: string }) => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
   close(): void;
 }
 
@@ -298,6 +327,14 @@ export function startTelemetryClient(options: TelemetryClientOptions): Telemetry
   let stopped = false;
   let socket: TelemetrySocket | null = null;
   let retry: ReturnType<typeof setTimeout> | null = null;
+  let lastBlobUrl: string | null = null;
+
+  const revokeLastFrame = () => {
+    if (lastBlobUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(lastBlobUrl);
+      lastBlobUrl = null;
+    }
+  };
 
   const connect = () => {
     if (stopped) return;
@@ -306,6 +343,11 @@ export function startTelemetryClient(options: TelemetryClientOptions): Telemetry
     let ws: TelemetrySocket;
     try {
       ws = createSocket();
+      try {
+        ws.binaryType = 'blob';
+      } catch {
+        // Test fakes may not need binaryType setter.
+      }
     } catch {
       onEvent({ kind: 'link', link: 'retrying', error: 'Telemetry stream error.' });
       retry = setTimeoutFn(connect, RECONNECT_DELAY_MS);
@@ -320,7 +362,6 @@ export function startTelemetryClient(options: TelemetryClientOptions): Telemetry
 
     ws.onclose = (ev) => {
       if (stopped) return;
-      // 1008 means the backend rejected our token — retrying identically will never succeed.
       if (ev?.code === 1008) {
         onEvent({
           kind: 'link',
@@ -343,8 +384,24 @@ export function startTelemetryClient(options: TelemetryClientOptions): Telemetry
     };
 
     ws.onmessage = (event) => {
+      // VIDEO-06: Binary frames carry raw JPEG bytes directly rather than base64-in-JSON.
+      const payload = event.data;
+      if (typeof payload !== 'string') {
+        if (typeof Blob !== 'undefined' && payload instanceof Blob) {
+          const nextUrl = URL.createObjectURL(payload);
+          revokeLastFrame();
+          lastBlobUrl = nextUrl;
+          onEvent({ kind: 'frame', url: nextUrl });
+        } else if (payload instanceof ArrayBuffer && typeof Blob !== 'undefined') {
+          const nextUrl = URL.createObjectURL(new Blob([payload], { type: 'image/jpeg' }));
+          revokeLastFrame();
+          lastBlobUrl = nextUrl;
+          onEvent({ kind: 'frame', url: nextUrl });
+        }
+        return;
+      }
       try {
-        onEvent({ kind: 'message', raw: JSON.parse(event.data) });
+        onEvent({ kind: 'message', raw: JSON.parse(payload) });
       } catch (e) {
         console.error('Error parsing WebSocket message', e);
       }
@@ -357,6 +414,7 @@ export function startTelemetryClient(options: TelemetryClientOptions): Telemetry
     stop() {
       stopped = true;
       if (retry) clearTimeoutFn(retry);
+      revokeLastFrame();
       socket?.close();
     },
   };

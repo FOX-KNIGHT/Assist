@@ -11,14 +11,11 @@ export const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8000'
 export const WS_BASE = API_BASE.replace(/^http/, 'ws');
 
 export function getApiKey(): string {
-  // Prefer a build-time key; fall back to one the caregiver pastes at the auth
-  // gate, kept in sessionStorage so it dies with the tab rather than persisting
-  // on a shared machine.
-  return (
-    (import.meta.env.VITE_DASHBOARD_API_KEY as string | undefined) ??
-    sessionStorage.getItem('dashboardApiKey') ??
-    ''
-  );
+  // Operator-entered key in AuthGate always takes precedence for the active browser tab,
+  // falling back to an explicitly configured build-time VITE_DASHBOARD_API_KEY if non-empty.
+  const sessionKey = (sessionStorage.getItem('dashboardApiKey') ?? '').trim();
+  if (sessionKey) return sessionKey;
+  return ((import.meta.env.VITE_DASHBOARD_API_KEY as string | undefined) ?? '').trim();
 }
 
 export function setApiKey(key: string): void {
