@@ -53,7 +53,7 @@ public:
                                               KinematicsEngine& kinEngine);
 
     static float CalculateIoU(const cv::Rect& a, const cv::Rect& b);
-    static ThreatLevel EvaluateThreat(const KinematicState& kin, const cv::Rect& box, int frameWidth);
+    static ThreatLevel EvaluateThreat(const KinematicState& kin, const cv::Rect& box, int frameWidth, bool depthTrustworthy = true);
 
 private:
     cv::KalmanFilter CreateKalmanFilter7(const cv::Rect& initBox);

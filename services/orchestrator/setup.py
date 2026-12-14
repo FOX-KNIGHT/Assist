@@ -1,0 +1,74 @@
+import os
+import subprocess
+import sys
+from setuptools import Extension, setup
+import pybind11
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+DEFAULT_SRC_DIR = os.path.join(REPO, "native", "vision_core")
+source_dir = os.environ.get("BLIND_ASSISTANT_SOURCE_DIR", DEFAULT_SRC_DIR)
+
+
+def _pkg_config_flags(pkg: str):
+    try:
+        cflags = subprocess.check_output(["pkg-config", "--cflags", pkg], text=True).split()
+        libs = subprocess.check_output(["pkg-config", "--libs", pkg], text=True).split()
+        inc = [f[2:] for f in cflags if f.startswith("-I")]
+        lib_dirs = [f[2:] for f in libs if f.startswith("-L")]
+        lib_names = [f[2:] for f in libs if f.startswith("-l")]
+        return inc, lib_dirs, lib_names
+    except Exception:
+        return [], [], []
+
+
+include_dirs = [pybind11.get_include(), source_dir]
+library_dirs = []
+libraries = []
+extra_compile_args = []
+extra_link_args = []
+
+if sys.platform == "win32":
+    opencv_include = os.environ.get("OPENCV_INCLUDE_DIR", r"C:\opencv\build\include")
+    opencv_lib_dir = os.environ.get("OPENCV_LIB_DIR", r"C:\opencv\build\x64\vc16\lib")
+    include_dirs.append(opencv_include)
+    library_dirs.append(opencv_lib_dir)
+    libraries.extend([os.environ.get("OPENCV_WORLD_LIB", "opencv_world4120"), "winmm", "ole32", "oleaut32"])
+    extra_compile_args.extend(["/std:c++17", "/O2", "/EHsc"])
+else:
+    inc, ldirs, lnames = _pkg_config_flags("opencv4")
+    if not inc:
+        for cand in ("/opt/homebrew/opt/opencv/include/opencv4", "/usr/local/include/opencv4", "/usr/include/opencv4"):
+            if os.path.isdir(cand):
+                inc = [cand]
+                break
+    include_dirs.extend(inc)
+    library_dirs.extend(ldirs)
+    libraries.extend(lnames or ["opencv_core", "opencv_imgproc", "opencv_imgcodecs", "opencv_video", "opencv_dnn", "opencv_objdetect"])
+    extra_compile_args.extend(["-std=c++17", "-O3", "-fPIC"])
+    if sys.platform == "darwin":
+        extra_compile_args.append("-mmacosx-version-min=12.0")
+
+ext_modules = [
+    Extension(
+        "blind_vision",
+        sources=[
+            os.path.join(source_dir, "blind_vision.cpp"),
+            os.path.join(source_dir, "HybridVisionEngine.cpp"),
+            os.path.join(source_dir, "KalmanTracker.cpp"),
+            os.path.join(source_dir, "KinematicsEngine.cpp"),
+            os.path.join(source_dir, "OccupancyGrid.cpp"),
+        ],
+        include_dirs=include_dirs,
+        library_dirs=library_dirs,
+        libraries=libraries,
+        language="c++",
+        extra_compile_args=extra_compile_args,
+        extra_link_args=extra_link_args,
+    )
+]
+
+setup(
+    name="blind_vision",
+    ext_modules=ext_modules,
+)

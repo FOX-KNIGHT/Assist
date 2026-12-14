@@ -27,13 +27,27 @@ class KinematicsEngine {
 public:
     KinematicsEngine(float focalLengthPx = Safety::DEFAULT_FOCAL_LENGTH_PX, float frameWidth = Safety::DEFAULT_FRAME_WIDTH);
 
-    KinematicState EstimateMonocularHeuristicKinematics(const cv::Rect& currBox, const cv::Rect& prevBox, 
-                                      float dtSeconds, const std::string& label = "Person Ahead");
+    void SetIntrinsics(float focalLengthPx, float frameWidth);
+    void SetIntrinsics(float fx, float fy, float cx, float frameWidth);
+    void SetFrameWidth(float frameWidth);
+    bool HasRealIntrinsics() const { return m_hasRealIntrinsics; }
+    float GetFocalLengthX() const { return m_focalLengthXPx; }
+    float GetFocalLengthY() const { return m_focalLengthYPx; }
+    float GetPrincipalX() const { return m_frameCenterXPx; }
+    int GetFrameWidth() const { return (int)m_frameWidth; }
 
+    KinematicState EstimateMonocularHeuristicKinematics(const cv::Rect& currBox, const cv::Rect& prevBox,
+                                                      float dtSeconds, const std::string& label = "Person Ahead");
+
+    static Safety::PhysicalPrior LookupPhysicalPrior(const std::string& label);
+    static bool IsHeightKnown(const std::string& label);
     static float EstimateDynamicMass(const std::string& label);
     static std::string FormatTTC(float ttc);
 
 private:
-    float m_focalLengthPx;
+    float m_focalLengthXPx;
+    float m_focalLengthYPx;
     float m_frameCenterXPx;
+    float m_frameWidth;
+    bool m_hasRealIntrinsics = false;
 };

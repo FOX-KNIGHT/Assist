@@ -1,4 +1,5 @@
 // KalmanTracker.cpp - 7-State Linear Kalman Filter & Tracking Implementation
+// Feature 36: Deep-Sort ID Persistence (IoU + aspect-ratio Kalman tracker proxy)
 // BlindAssistant VC++ - Assistive Vision & Navigation Platform
 
 #include "KalmanTracker.h"
@@ -17,14 +18,19 @@ float KalmanTracker::CalculateIoU(const cv::Rect& a, const cv::Rect& b) {
     return (unionArea <= 0.0001f) ? 0.0f : (interArea / unionArea);
 }
 
-ThreatLevel KalmanTracker::EvaluateThreat(const KinematicState& kin, const cv::Rect& box, int frameWidth) {
-    if (kin.timeToCollision <= 1.5f && std::fabs(kin.lateralX) <= 0.6f) {
+ThreatLevel KalmanTracker::EvaluateThreat(const KinematicState& kin, const cv::Rect& box, int frameWidth, bool depthTrustworthy) {
+    (void)box;
+    (void)frameWidth;
+    if (!depthTrustworthy) {
+        return (std::fabs(kin.lateralX) <= Safety::MEDIUM_LATERAL_M) ? ThreatLevel::MEDIUM : ThreatLevel::LOW;
+    }
+    if (kin.timeToCollision <= Safety::CRITICAL_TTC_S && std::fabs(kin.lateralX) <= Safety::CRITICAL_LATERAL_M) {
         return ThreatLevel::CRITICAL;
     }
-    if (kin.timeToCollision <= 3.0f && std::fabs(kin.lateralX) <= 0.85f) {
+    if (kin.timeToCollision <= Safety::HIGH_TTC_S && std::fabs(kin.lateralX) <= Safety::HIGH_LATERAL_M) {
         return ThreatLevel::HIGH;
     }
-    if (kin.depthZ <= 2.2f && std::fabs(kin.lateralX) <= 0.75f) {
+    if (kin.depthZ <= Safety::MEDIUM_DEPTH_M && std::fabs(kin.lateralX) <= Safety::MEDIUM_LATERAL_M) {
         return ThreatLevel::MEDIUM;
     }
     return ThreatLevel::LOW;
@@ -87,7 +93,6 @@ void KalmanTracker::CorrectKalmanBox(TrackedObstacle& obs, const cv::Rect& measB
     meas.at<float>(3) = (float)measBox.width / (float)(std::max)(1, measBox.height);
 
     obs.kf.correct(meas);
-    obs.prevBbox = obs.bbox;
     
     // SC-07: Use Kalman-corrected state instead of raw measurement for smoother tracking
     cv::Mat estimated = obs.kf.statePost;
@@ -109,47 +114,64 @@ std::vector<TrackedObstacle> KalmanTracker::UpdateTracks(const std::vector<cv::R
                                                          KinematicsEngine& kinEngine) {
     size_t numTracks = m_activeTracks.size();
     size_t numDets = detections.size();
+    const float frameW = (float)(std::max)(1, kinEngine.GetFrameWidth());
+    const float clampedDt = std::clamp(dtSeconds, 0.005f, 0.5f);
 
-    // Step 1: Predict all active Kalman filter states
+    // Step 1: Predict all active Kalman filter states (preserving confirmed prior box in lastConfirmedBbox)
+    std::vector<cv::Rect> priorBoxes(numTracks);
     for (size_t t = 0; t < numTracks; ++t) {
-        m_activeTracks[t].prevBbox = m_activeTracks[t].bbox;
+        priorBoxes[t] = m_activeTracks[t].bbox;
+        m_activeTracks[t].prevBbox = priorBoxes[t];
+        m_activeTracks[t].kf.transitionMatrix.at<float>(0, 4) = clampedDt;
+        m_activeTracks[t].kf.transitionMatrix.at<float>(1, 5) = clampedDt;
+        m_activeTracks[t].kf.transitionMatrix.at<float>(2, 6) = clampedDt;
         m_activeTracks[t].bbox = PredictKalmanBox(m_activeTracks[t]);
     }
 
-    // Step 2: Build IoU Cost Matrix & Optimal Assignment (Sorted Greedy)
+    // Step 2: Build IoU Cost Matrix & Optimal Assignment (Strict Weak Ordering)
     std::vector<bool> detAssigned(numDets, false);
     std::vector<bool> trackAssigned(numTracks, false);
 
-    struct MatchPair { int t; int d; float iou; float appearanceDist; };
+    struct MatchPair { int t; int d; float iou; float appearanceDist; float score; };
     std::vector<MatchPair> possibleMatches;
     for (size_t t = 0; t < numTracks; ++t) {
         for (size_t d = 0; d < numDets; ++d) {
+            const std::string detLabel = (d < labels.size()) ? labels[d] : "";
+            const bool sameClass = (m_activeTracks[t].label == detLabel);
             float iou = CalculateIoU(m_activeTracks[t].bbox, detections[d]);
-            
-            // Feature 36: Deep-SORT Appearance Mahalanobis/Cosine Proxy
-            // We use aspect ratio and area changes to simulate visual appearance consistency
+            if (!sameClass && iou < 0.55f) {
+                continue;
+            }
+
             float aspectT = (float)m_activeTracks[t].bbox.height / (float)std::max(1, m_activeTracks[t].bbox.width);
             float aspectD = (float)detections[d].height / (float)std::max(1, detections[d].width);
             float appearanceDist = std::fabs(aspectT - aspectD);
 
-            if (iou > m_iouThreshold || (appearanceDist < 0.15f && m_activeTracks[t].missedFrames > 0)) {
-                possibleMatches.push_back({(int)t, (int)d, iou, appearanceDist});
+            float tCx = m_activeTracks[t].bbox.x + m_activeTracks[t].bbox.width * 0.5f;
+            float tCy = m_activeTracks[t].bbox.y + m_activeTracks[t].bbox.height * 0.5f;
+            float dCx = detections[d].x + detections[d].width * 0.5f;
+            float dCy = detections[d].y + detections[d].height * 0.5f;
+            float centerDistPx = std::hypot(dCx - tCx, dCy - tCy);
+
+            if (iou > m_iouThreshold ||
+                (sameClass && appearanceDist < 0.15f && m_activeTracks[t].missedFrames > 0 && centerDistPx < frameW * 0.25f)) {
+                float score = iou - 0.10f * appearanceDist;
+                possibleMatches.push_back({(int)t, (int)d, iou, appearanceDist, score});
             }
         }
     }
 
-    // Sort by highest IoU, then by lowest appearance distance (Deep-SORT logic)
     std::sort(possibleMatches.begin(), possibleMatches.end(), [](const MatchPair& a, const MatchPair& b) {
-        if (std::fabs(a.iou - b.iou) < 0.05f) {
-            return a.appearanceDist < b.appearanceDist;
-        }
-        return a.iou > b.iou;
+        if (a.score != b.score) return a.score > b.score;
+        if (a.t != b.t) return a.t < b.t;
+        return a.d < b.d;
     });
 
     for (const auto& match : possibleMatches) {
         if (!trackAssigned[match.t] && !detAssigned[match.d]) {
             trackAssigned[match.t] = true;
             detAssigned[match.d] = true;
+            m_activeTracks[match.t].prevBbox = priorBoxes[match.t];
             CorrectKalmanBox(m_activeTracks[match.t], detections[match.d]);
             if (match.d < (int)labels.size()) {
                 m_activeTracks[match.t].label = labels[match.d];
@@ -181,7 +203,6 @@ std::vector<TrackedObstacle> KalmanTracker::UpdateTracks(const std::vector<cv::R
             obs.totalTrackedFrames = 1;
             obs.kf = CreateKalmanFilter7(detections[d]);
 
-            // Unique tactical colors per ID
             int colorSeed = obs.id * 73;
             obs.color = cv::Scalar(40 + (colorSeed % 180), 80 + ((colorSeed / 3) % 160), 200);
 
@@ -189,26 +210,24 @@ std::vector<TrackedObstacle> KalmanTracker::UpdateTracks(const std::vector<cv::R
         }
     }
 
-    // Step 4: Prune stale/lost tracks & update kinematics
+    // Step 4: Prune stale/lost tracks & update kinematics with real intrinsics & clamped dt
     std::vector<TrackedObstacle> updated;
+    const int widthInt = kinEngine.GetFrameWidth();
     for (auto& tr : m_activeTracks) {
         if (tr.missedFrames <= m_maxMissedFrames) {
-            tr.kinematics = kinEngine.EstimateMonocularHeuristicKinematics(tr.bbox, tr.prevBbox, dtSeconds, tr.label);
-            tr.threatLevel = EvaluateThreat(tr.kinematics, tr.bbox, 640);
+            if (tr.missedFrames == 0) {
+                tr.kinematics = kinEngine.EstimateMonocularHeuristicKinematics(tr.bbox, tr.prevBbox, clampedDt, tr.label);
+                tr.threatLevel = EvaluateThreat(tr.kinematics, tr.bbox, widthInt, KinematicsEngine::IsHeightKnown(tr.label));
+            }
             updated.push_back(tr);
         }
     }
     m_activeTracks = updated;
 
-    // Deep-scan fix: see Safety::MIN_HITS_TO_CONFIRM for the full rationale. m_activeTracks keeps
-    // every track regardless of hit count — a brand-new track still gets predicted and corrected
-    // every frame below, so it loses no continuity while waiting to confirm. Only the copy handed
-    // to the caller (OccupancyGrid, the pybind output, UDP telemetry — everything that turns a
-    // track into an alert) is filtered, so a track needs to survive being matched at least once
-    // beyond its own spawn frame before anything downstream treats it as real.
+    // Emit only confirmed, currently-observed tracks (no coasting ghost alerts)
     std::vector<TrackedObstacle> confirmed;
     for (const auto& tr : m_activeTracks) {
-        if (tr.totalTrackedFrames >= m_minHitsToConfirm) {
+        if (tr.totalTrackedFrames >= m_minHitsToConfirm && tr.missedFrames == 0) {
             confirmed.push_back(tr);
         }
     }
