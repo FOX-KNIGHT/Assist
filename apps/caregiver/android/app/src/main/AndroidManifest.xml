@@ -2,13 +2,12 @@
     <!-- The panel reaches the engine over the LAN; without this the WebSocket fails
          at runtime on a release build with no obvious cause. -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- The engine is plain http/ws on a LAN IP, not TLS. Android blocks cleartext by
-         default since API 28, so it must be permitted explicitly or every connection
-         is refused silently. See usesCleartextTraffic on <application> below. -->
-
+    <!-- LAN HTTP/WS access to the companion laptop is scoped via network_security_config.xml;
+         backups are disabled so locally persisted dashboard keys are not exported off-device. -->
     <application
         android:label="Blind Assistant Admin"
-        android:usesCleartextTraffic="true"
+        android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

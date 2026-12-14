@@ -4,9 +4,10 @@
 ///   flutter run -d chrome            (web)
 ///   flutter build apk --release      (Android)
 ///
-/// It is READ-ONLY by design. It shows where the assisted person is and raises emergencies; it
-/// sends no commands, so a session left open on an unlocked phone cannot steer the person it is
-/// watching.
+/// It defaults to READ-ONLY directional control. It shows where the assisted person is, tracks
+/// their immediate aerial surroundings, and raises emergencies; directional nudges remain locked
+/// behind an explicit unlock toggle so a phone in a pocket cannot accidentally steer anyone, while
+/// EMERGENCY STOP stays one tap away and unobstructed in both MAP and SCENE views.
 ///
 /// See telemetry.dart for where the position actually comes from — briefly: it originates on the
 /// assisted person's phone, but this app fetches it from the LAPTOP that phone is tethered to.
@@ -28,6 +29,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter, FontFeature;
 
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
@@ -563,12 +565,23 @@ class _SceneCaption extends StatelessWidget {
   }
 }
 
-/// ADMIN-06. The guidance controls, and what the ENGINE did with the last instruction.
-class _GuidanceBar extends StatelessWidget {
-  const _GuidanceBar({required this.sending, required this.last, required this.onSend});
+/// ADMIN-06. Guidance controls with Read-Only default lock and always-active Emergency STOP.
+class GuidanceBar extends StatelessWidget {
+  const GuidanceBar({
+    super.key,
+    required this.sendingSteering,
+    required this.sendingStop,
+    required this.unlocked,
+    required this.last,
+    required this.onToggleLock,
+    required this.onSend,
+  });
 
-  final bool sending;
+  final bool sendingSteering;
+  final bool sendingStop;
+  final bool unlocked;
   final GuidanceResult? last;
+  final VoidCallback onToggleLock;
   final void Function(GuidanceType) onSend;
 
   @override
@@ -609,42 +622,113 @@ class _GuidanceBar extends StatelessWidget {
           radius: 22,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final t in const [
-                  GuidanceType.turnLeft,
-                  GuidanceType.moveForward,
-                  GuidanceType.turnRight,
-                  GuidanceType.stop,
-                ])
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 3),
                     child: GestureDetector(
-                      onTap: sending ? null : () => onSend(t),
+                      onTap: onToggleLock,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 13, vertical: 9),
+                            horizontal: 11, vertical: 9),
                         decoration: BoxDecoration(
-                          color: t == GuidanceType.stop
-                              ? const Color(0xFFD3452F).withValues(alpha: 0.85)
-                              : Colors.white.withValues(alpha: 0.12),
+                          color: unlocked
+                              ? _accent.withValues(alpha: 0.25)
+                              : Colors.white.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: unlocked
+                                ? _accent.withValues(alpha: 0.6)
+                                : _hairline,
+                            width: 0.6,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              unlocked
+                                  ? CupertinoIcons.lock_open_fill
+                                  : CupertinoIcons.lock_fill,
+                              size: 13,
+                              color: Colors.white.withValues(alpha: 0.9),
+                            ),
+                            if (!unlocked) ...[
+                              const SizedBox(width: 5),
+                              Text(
+                                'READ-ONLY · UNLOCK',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  letterSpacing: 0.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white.withValues(alpha: 0.85),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (unlocked)
+                    for (final t in const [
+                      GuidanceType.turnLeft,
+                      GuidanceType.moveForward,
+                      GuidanceType.turnRight,
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: GestureDetector(
+                          onTap: sendingSteering ? null : () => onSend(t),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Text(
+                              t.label.toUpperCase(),
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                letterSpacing: 0.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white.withValues(
+                                    alpha: sendingSteering ? 0.4 : 0.95),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: GestureDetector(
+                      onTap: sendingStop ? null : () => onSend(GuidanceType.stop),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFD3452F).withValues(alpha: 0.92),
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: Text(
-                          t.label.toUpperCase(),
+                          GuidanceType.stop.label.toUpperCase(),
                           style: TextStyle(
                             fontSize: 10.5,
                             letterSpacing: 0.5,
                             fontWeight: FontWeight.w700,
                             color: Colors.white
-                                .withValues(alpha: sending ? 0.4 : 0.95),
+                                .withValues(alpha: sendingStop ? 0.5 : 0.98),
                           ),
                         ),
                       ),
                     ),
                   ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -800,10 +884,13 @@ class _MapScreenState extends State<MapScreen> {
   /// ADMIN-06. The last guidance outcome, kept so the operator sees what the ENGINE decided
   /// rather than assuming their instruction landed.
   GuidanceResult? _lastGuidance;
-  bool _sending = false;
+  bool _steeringUnlocked = false;
+  bool _sendingSteering = false;
+  bool _sendingStop = false;
   late final GuidanceClient _guide;
-  Alert? _alert;
+  final List<Alert> _alerts = [];
   bool _follow = true;
+  bool _offlineMap = false;
   bool _placed = false;
   Timer? _tick;
 
@@ -828,25 +915,27 @@ class _MapScreenState extends State<MapScreen> {
     }));
     _subs.add(_client.vitals.listen((v) {
       if (!mounted) return;
-      // ADMIN-05: the scene rides on the telemetry the app already consumes — no second socket,
-      // no polling loop, and nothing here can make the engine wait.
-      final scene = SpatialScene.fromTelemetry(v);
       setState(() {
         _vitals = v;
-        if (scene != null) _scene = scene;
       });
+    }));
+    _subs.add(_client.spatialFrames.listen((frame) {
+      if (!mounted) return;
+      // Listen to real spatial frames only — never re-stamp stale objects from 2 s heartbeats.
+      final scene = SpatialScene.fromTelemetry(frame);
+      if (scene != null) setState(() => _scene = scene);
     }));
     _subs.add(_client.alerts.listen((a) {
       if (!mounted) return;
       // An emergency is the one event in this app that should reach someone not looking at it.
       HapticFeedback.heavyImpact();
-      setState(() => _alert = a);
+      setState(() => _alerts.add(a));
     }));
     _subs.add(_client.fixes.listen((fix) {
       if (!mounted) return;
       final target = Geographic(lon: fix.lon, lat: fix.lat);
       final map = _map;
-      if (map != null) {
+      if (map != null && !_aerial && !_offlineMap) {
         if (!_placed) {
           _placed = true;
           // First fix: drop into the 3D view. Zoom is set explicitly rather than kept, because
@@ -951,8 +1040,14 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _sendGuidance(GuidanceType type) async {
-    if (_sending) return;
-    setState(() => _sending = true);
+    final isStop = type == GuidanceType.stop;
+    if (isStop) {
+      if (_sendingStop) return;
+      setState(() => _sendingStop = true);
+    } else {
+      if (!_steeringUnlocked || _sendingSteering) return;
+      setState(() => _sendingSteering = true);
+    }
     HapticFeedback.selectionClick();
     final res = await _guide.send(type, sessionId: _scene?.sessionId);
     if (!mounted) return;
@@ -960,7 +1055,11 @@ class _MapScreenState extends State<MapScreen> {
     // watching a hazard develop is not necessarily reading the panel.
     if (res.wasOverridden) HapticFeedback.heavyImpact();
     setState(() {
-      _sending = false;
+      if (isStop) {
+        _sendingStop = false;
+      } else {
+        _sendingSteering = false;
+      }
       _lastGuidance = res;
     });
   }
@@ -988,29 +1087,37 @@ class _MapScreenState extends State<MapScreen> {
         body: Stack(
           children: [
             Positioned.fill(
-              child: _aerial ? _buildAerial() : _buildMap(fix),
+              child: _aerial
+                  ? _buildAerial()
+                  : (_offlineMap ? _buildOfflineMap(fix) : _buildMap(fix)),
             ),
 
-            // ADMIN-06: the guidance controls sit just above the sheet, wherever the operator
-            // has dragged it to. Pinned to the sheet's MINIMUM extent at first, which put them
-            // underneath it at every other position — the same mistake as the scene itself, found
-            // the same way, on the handset.
-            if (_aerial)
-              ValueListenableBuilder<double>(
-                valueListenable: _sheetExtent,
-                builder: (context, extent, child) => Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: (size.height * extent + 14)
-                      .clamp(0.0, size.height * 0.78),
-                  child: child!,
-                ),
-                child: _GuidanceBar(
-                  sending: _sending,
-                  last: _lastGuidance,
-                  onSend: _sendGuidance,
-                ),
+            // ADMIN-06: EMERGENCY STOP stays accessible and unobstructed in BOTH MAP and SCENE
+            // views, kept clear of the left metrics panel (wide) and right map buttons (!aerial).
+            ValueListenableBuilder<double>(
+              valueListenable: _sheetExtent,
+              builder: (context, extent, child) {
+                final bottom = wide ? 24.0 : (size.height * extent + 14).clamp(0.0, size.height * 0.78);
+                return Positioned(
+                  left: wide ? _panelWidth + 28 : 14,
+                  right: _aerial ? 14 : 74,
+                  bottom: bottom,
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: child,
+                  ),
+                );
+              },
+              child: GuidanceBar(
+                sendingSteering: _sendingSteering,
+                sendingStop: _sendingStop,
+                unlocked: _steeringUnlocked,
+                last: _lastGuidance,
+                onToggleLock: () =>
+                    setState(() => _steeringUnlocked = !_steeringUnlocked),
+                onSend: _sendGuidance,
               ),
+            ),
 
             // Status pill and the MAP/SCENE toggle, in ONE row.
             //
@@ -1043,7 +1150,7 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
 
-            if (_alert != null)
+            if (_alerts.isNotEmpty)
               Positioned(
                 top: top + 66,
                 // In the wide layout the panel occupies the left 350 px from exactly this top
@@ -1054,8 +1161,11 @@ class _MapScreenState extends State<MapScreen> {
                 left: wide ? _panelWidth + 28 : 14,
                 right: 14,
                 child: _AlertCard(
-                  alert: _alert!,
-                  onDismiss: () => setState(() => _alert = null),
+                  alert: _alerts.first,
+                  queuedCount: _alerts.length - 1,
+                  onDismiss: () => setState(() {
+                    if (_alerts.isNotEmpty) _alerts.removeAt(0);
+                  }),
                 ),
               ),
 
@@ -1075,23 +1185,39 @@ class _MapScreenState extends State<MapScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _RoundButton(
-                    icon: _follow
-                        ? CupertinoIcons.location_fill
-                        : CupertinoIcons.location,
-                    active: _follow,
-                    tooltip: 'Follow',
+                    icon: _offlineMap
+                        ? CupertinoIcons.map_fill
+                        : CupertinoIcons.globe,
+                    active: _offlineMap,
+                    tooltip: _offlineMap ? 'Switch to online vector map' : 'Offline tactical grid',
                     onTap: () {
-                      setState(() => _follow = !_follow);
-                      final f = _client.latest;
-                      if (_follow && f != null) _recentre(f);
+                      setState(() {
+                        _offlineMap = !_offlineMap;
+                        if (_offlineMap) _map = null;
+                      });
                     },
                   ),
                   const SizedBox(height: 10),
-                  _RoundButton(
-                    icon: CupertinoIcons.scope,
-                    tooltip: 'Centre',
-                    onTap: fix == null ? null : () => _recentre(fix, reset: true),
-                  ),
+                  if (!_offlineMap) ...[
+                    _RoundButton(
+                      icon: _follow
+                          ? CupertinoIcons.location_fill
+                          : CupertinoIcons.location,
+                      active: _follow,
+                      tooltip: 'Follow',
+                      onTap: () {
+                        setState(() => _follow = !_follow);
+                        final f = _client.latest;
+                        if (_follow && f != null) _recentre(f);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    _RoundButton(
+                      icon: CupertinoIcons.scope,
+                      tooltip: 'Centre',
+                      onTap: fix == null ? null : () => _recentre(fix, reset: true),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1143,6 +1269,52 @@ class _MapScreenState extends State<MapScreen> {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildOfflineMap(Fix? fix) {
+    final stale = (_client.fixAge ?? Duration.zero) > TelemetryClient.deadAfter;
+    final h = MediaQuery.sizeOf(context).height;
+    return Container(
+      color: const Color(0xFF07090C),
+      child: ValueListenableBuilder<double>(
+        valueListenable: _sheetExtent,
+        builder: (context, extent, _) {
+          final reserved = (h * extent).clamp(0.0, h * 0.72);
+          return Padding(
+            padding: EdgeInsets.only(bottom: reserved),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: CustomPaint(
+                    painter: OfflineMapPainter(
+                      fix: fix,
+                      trail: List<Fix>.of(_client.trail),
+                      stale: stale,
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 14,
+                  top: MediaQuery.paddingOf(context).top + 64,
+                  child: _Glass(
+                    radius: 10,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Text(
+                        fix == null
+                            ? 'OFFLINE GRID · waiting for GNSS fix'
+                            : 'OFFLINE GRID · ${fix.lat.toStringAsFixed(5)}, ${fix.lon.toStringAsFixed(5)}',
+                        style: const TextStyle(fontSize: 10.5, color: Colors.white70),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -1384,9 +1556,14 @@ class _RoundButton extends StatelessWidget {
 }
 
 class _AlertCard extends StatelessWidget {
-  const _AlertCard({required this.alert, required this.onDismiss});
+  const _AlertCard({
+    required this.alert,
+    required this.onDismiss,
+    this.queuedCount = 0,
+  });
   final Alert alert;
   final VoidCallback onDismiss;
+  final int queuedCount;
 
   @override
   Widget build(BuildContext context) {
@@ -1409,7 +1586,10 @@ class _AlertCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(alert.title,
+              Text(
+                  queuedCount > 0
+                      ? '${alert.title} (+$queuedCount queued)'
+                      : alert.title,
                   style: _tHead.copyWith(color: Colors.white, fontWeight: FontWeight.w700)),
               if (alert.detail.isNotEmpty)
                 Text(alert.detail,
@@ -1427,6 +1607,94 @@ class _AlertCard extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Offline zero-network GNSS coordinate & breadcrumb grid painter for air-gapped LAN setups.
+class OfflineMapPainter extends CustomPainter {
+  const OfflineMapPainter({
+    required this.fix,
+    required this.trail,
+    required this.stale,
+  });
+
+  final Fix? fix;
+  final List<Fix> trail;
+  final bool stale;
+
+  static const _earthMPerDegLat = 111320.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.08)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+
+    // 25 m / 50 m / 100 m concentric rings around the current position (2 px per metre)
+    const pxPerM = 2.0;
+    for (final rM in const [25.0, 50.0, 100.0]) {
+      canvas.drawCircle(center, rM * pxPerM, gridPaint);
+    }
+    canvas.drawLine(Offset(center.dx, 0), Offset(center.dx, size.height), gridPaint);
+    canvas.drawLine(Offset(0, center.dy), Offset(size.width, center.dy), gridPaint);
+
+    final f = fix;
+    if (f == null) return;
+
+    final cosLat = math.cos(f.lat * math.pi / 180.0).abs().clamp(1e-4, 1.0);
+    Offset toPx(Fix p) {
+      final dyM = (p.lat - f.lat) * _earthMPerDegLat;
+      final dxM = (p.lon - f.lon) * _earthMPerDegLat * cosLat;
+      return Offset(center.dx + dxM * pxPerM, center.dy - dyM * pxPerM);
+    }
+
+    if (f.accuracyM != null && f.accuracyM! > 0) {
+      final accPaint = Paint()
+        ..color = _accent.withValues(alpha: 0.16)
+        ..style = PaintingStyle.fill;
+      canvas.drawCircle(center, (f.accuracyM! * pxPerM).clamp(8.0, size.width), accPaint);
+    }
+
+    if (trail.length > 1) {
+      final path = Path();
+      final first = toPx(trail.first);
+      path.moveTo(first.dx, first.dy);
+      for (final pt in trail.skip(1)) {
+        final o = toPx(pt);
+        path.lineTo(o.dx, o.dy);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = _accent.withValues(alpha: 0.65)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.0
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    canvas.drawCircle(
+      center,
+      10,
+      Paint()..color = (_accent).withValues(alpha: stale ? 0.45 : 1.0),
+    );
+    canvas.drawCircle(
+      center,
+      10,
+      Paint()
+        ..color = Colors.white.withValues(alpha: stale ? 0.6 : 1.0)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.0,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant OfflineMapPainter oldDelegate) =>
+      oldDelegate.fix != fix ||
+      oldDelegate.trail.length != trail.length ||
+      oldDelegate.stale != stale;
 }
 
 class _Panel extends StatelessWidget {
@@ -1452,6 +1720,15 @@ class _Panel extends StatelessWidget {
   final Map<String, dynamic> vitals;
   final ScrollController? scrollController;
   final bool grabber;
+
+  static String _motionText(dynamic raw) {
+    if (raw is Map) {
+      final s = '${raw['state'] ?? ''}'.trim();
+      return s.isEmpty ? '—' : s;
+    }
+    final s = '${raw ?? ''}'.trim();
+    return s.isEmpty || s == 'null' ? '—' : s;
+  }
 
   static String _n(double? v, String unit, {int digits = 0}) =>
       v == null ? 'n/r' : '${v.toStringAsFixed(digits)}$unit';
@@ -1510,7 +1787,7 @@ class _Panel extends StatelessWidget {
           _Row('Coordinates',
               fix == null ? '—' : '${fix!.lat.toStringAsFixed(6)}, ${fix!.lon.toStringAsFixed(6)}'),
           _Row('Source', fix?.fixType ?? '—'),
-          _Row('Motion', '${vitals['motion_state'] ?? '—'}'),
+          _Row('Motion', _motionText(vitals['motion_state'])),
           // ADMIN-02. Shown ONLY when the engine says the reading came from the phone.
           //
           // The engine falls back to the laptop's own battery when the phone bridge is not

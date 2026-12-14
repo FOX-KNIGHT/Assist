@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- External map hosts remain HTTPS-only; local LAN engine endpoints (arbitrary RFC1918
+         subnets where Android XML does not support CIDR masks) retain HTTP/WS transport
+         until local TLS/mTLS is provisioned. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">tiles.openfreemap.org</domain>
+        <domain includeSubdomains="true">openfreemap.org</domain>
+    </domain-config>
+</network-security-config>
