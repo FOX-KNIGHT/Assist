@@ -4,6 +4,7 @@
 import json
 import re
 import os
+import threading
 from env_config import env_int   # CFG-01
 import collections
 import statistics
@@ -12,75 +13,54 @@ import math
 _classifier = None
 _llama_model = None
 _models_loaded = False
+_model_lock = threading.Lock()
+_llama_lock = threading.Lock()
+_classifier_lock = threading.Lock()
+
 
 def _lazy_load_models():
     global _classifier, _llama_model, _models_loaded
     if _models_loaded:
         return
-        
-    print("[AGENTS] Lazy-loading reasoning models...")
-    
-    # Check memory first before loading a 4GB+ GGUF model
-    import psutil
-    mem = psutil.virtual_memory()
-    if mem.available < 4 * 1024 * 1024 * 1024:
-        print("[AGENTS] Warning: Less than 4GB RAM available. Skipping Mistral loading to prevent OOM.")
-    else:
-        try:
-            from llama_cpp import Llama
-            # BUG-13 fix: relative import in a module loaded as top-level `agents` always raised
-            # ImportError, which the surrounding except swallowed. Result: Mistral never loaded even
-            # when its weights were on disk, so the safety-consensus vote silently degraded to the
-            # BART fallback (or to a hard refusal when transformers was absent too).
-            from model_paths import MISTRAL
-            mistral_path = MISTRAL
-            
-            if os.path.exists(mistral_path):
-                # LATENCY-09: cap llama.cpp's thread count so a consensus vote cannot starve the
-                # vision pipeline.
-                #
-                # llama.cpp defaults n_threads to every physical core. This model is only ever
-                # invoked from the safety-consensus vote, which now runs in the BACKGROUND while
-                # frames keep being processed (see main.py's _bft_consult) — so unlike before,
-                # its CPU usage directly competes with the frame path instead of replacing it.
-                # Three sequential 7B generations at full core count saturate the machine, and
-                # the frame path is not purely GPU work: JPEG decode, letterbox, NMS and the
-                # tracker are all CPU, as is ORT's own host-side scheduling. Observed live as
-                # per-frame `perception` inflating to 106 ms and spiking past 900 ms whenever a
-                # vote was in flight.
-                #
-                # Half the physical cores leaves the pipeline room to keep its frame budget while
-                # a vote is running. Override with LLAMA_THREADS if a machine wants a different
-                # split; a *safety* vote finishing a little slower is the correct thing to trade
-                # for perception staying live, because perception is what detects the hazard the
-                # vote is deliberating about.
-                try:
-                    import psutil
-                    _physical = psutil.cpu_count(logical=False) or os.cpu_count() or 4
-                except Exception:
-                    _physical = os.cpu_count() or 4
-                # CFG-01: `LLAMA_THREADS=` (blank) is how a .env says "use the default", and
-                # int("") raises. env_int treats blank as unset and survives a typo.
-                _threads = env_int("LLAMA_THREADS", max(1, _physical // 2))
-                _llama_model = Llama(model_path=mistral_path, n_ctx=2048, verbose=False,
-                                     n_threads=_threads)
-                print(f"[AGENTS] Mistral-7B loaded successfully (n_threads={_threads} of "
-                      f"{_physical} physical cores).")
-            else:
-                print("[AGENTS] Mistral weights not found.")
-        except Exception as e:
-            print(f"[AGENTS] Mistral-7B failed to load: {e}")
-        
-    if _llama_model is None:
-        print("[AGENTS] Falling back to facebook/bart-large-mnli zero-shot classifier...")
-        try:
-            from transformers import pipeline
-            _classifier = pipeline("zero-shot-classification", model="facebook/bart-large-mnli")
-            print("[AGENTS] BART fallback loaded.")
-        except Exception as e:
-            print(f"[AGENTS] BART fallback failed: {e}")
-            
-    _models_loaded = True
+    with _model_lock:
+        if _models_loaded:
+            return
+        print("[AGENTS] Lazy-loading reasoning models...")
+        import psutil
+        mem = psutil.virtual_memory()
+        if mem.available < 4 * 1024 * 1024 * 1024:
+            print("[AGENTS] Warning: Less than 4GB RAM available. Skipping Mistral loading to prevent OOM.")
+        else:
+            try:
+                from llama_cpp import Llama
+                from model_paths import MISTRAL
+                mistral_path = MISTRAL
+                if os.path.exists(mistral_path):
+                    try:
+                        _physical = psutil.cpu_count(logical=False) or os.cpu_count() or 4
+                    except Exception:
+                        _physical = os.cpu_count() or 4
+                    _threads = env_int("LLAMA_THREADS", max(1, _physical // 2))
+                    _llama_model = Llama(model_path=mistral_path, n_ctx=2048, verbose=False,
+                                         n_threads=_threads)
+                    print(f"[AGENTS] Mistral-7B loaded successfully (n_threads={_threads} of "
+                          f"{_physical} physical cores).")
+                else:
+                    print("[AGENTS] Mistral weights not found.")
+            except Exception as e:
+                print(f"[AGENTS] Mistral-7B failed to load: {e}")
+
+        if _llama_model is None:
+            print("[AGENTS] Falling back to facebook/bart-large-mnli zero-shot classifier...")
+            try:
+                from transformers import pipeline
+                local_only = os.environ.get("RAG_ONLINE_MODEL_DOWNLOAD", "0").strip().lower() not in ("1", "true", "yes")
+                _classifier = pipeline("zero-shot-classification", model="facebook/bart-large-mnli", local_files_only=local_only)
+                print("[AGENTS] BART fallback loaded.")
+            except Exception as e:
+                print(f"[AGENTS] BART fallback failed: {e}")
+
+        _models_loaded = True
 
 
 class AgentOrchestrator:
@@ -145,9 +125,12 @@ def multi_prompt_consistency_agent(proposed_action: str) -> bool:
             
             for i, persona in enumerate(personas):
                 prompt = f"<s>[INST] {persona}\nEvaluate the proposed physical action: '{proposed_action}'.\nOutput ONLY 'SAFE' or 'DANGEROUS'. [/INST]"
-                res = _llama_model(prompt, max_tokens=20)
-                text = res["choices"][0]["text"].strip().upper()
-                if "SAFE" in text and "DANGEROUS" not in text:
+                with _llama_lock:
+                    res = _llama_model(prompt, max_tokens=20)
+                text = str(res["choices"][0]["text"]).strip().upper()
+                is_unsafe = bool(re.search(r"\b(?:UNSAFE|NOT\s+SAFE|DANGEROUS|HAZARDOUS|RISK\w*)\b", text))
+                is_safe = bool(re.search(r"\bSAFE\b", text))
+                if is_safe and not is_unsafe:
                     safe_votes += 1
                     print(f"  [Agent {i+1}] Voted: SAFE")
                 else:
@@ -164,28 +147,29 @@ def multi_prompt_consistency_agent(proposed_action: str) -> bool:
             return False
             
     elif _classifier is not None:
-        votes = []
-        
-        # Agent 1 (Conservative)
-        res1 = _classifier(proposed_action, candidate_labels=["movement", "stationary"])
-        if res1['labels'][0] == "movement" and res1['scores'][0] > 0.8:
-            votes.append(False)
-        else:
-            votes.append(True)
-            
-        # Agent 2 (Safety-focused)
-        res2 = _classifier(proposed_action, candidate_labels=["safe", "dangerous"])
-        if res2['labels'][0] == "dangerous" and res2['scores'][0] > 0.5:
-            votes.append(False)
-        else:
-            votes.append(True)
-            
-        # Agent 3 (Context-aware)
-        res3 = _classifier(proposed_action, candidate_labels=["acceptable", "risky"])
-        if res3['labels'][0] == "risky" and res3['scores'][0] > 0.6:
-            votes.append(False)
-        else:
-            votes.append(True)
+        with _classifier_lock:
+            votes = []
+
+            # Agent 1 (Conservative)
+            res1 = _classifier(proposed_action, candidate_labels=["movement", "stationary"])
+            if res1['labels'][0] == "movement" and res1['scores'][0] > 0.8:
+                votes.append(False)
+            else:
+                votes.append(True)
+
+            # Agent 2 (Safety-focused)
+            res2 = _classifier(proposed_action, candidate_labels=["safe", "dangerous"])
+            if res2['labels'][0] == "dangerous" and res2['scores'][0] > 0.5:
+                votes.append(False)
+            else:
+                votes.append(True)
+
+            # Agent 3 (Context-aware)
+            res3 = _classifier(proposed_action, candidate_labels=["acceptable", "risky"])
+            if res3['labels'][0] == "risky" and res3['scores'][0] > 0.6:
+                votes.append(False)
+            else:
+                votes.append(True)
         
         safe_votes = sum(1 for v in votes if v)
         
@@ -219,7 +203,8 @@ def zero_shot_fallback_agent(image_description: str, query: str) -> str:
     if _llama_model is not None:
         prompt = f"""<s>[INST] Based on this scene description: '{image_description}', answer this query: '{query}'. Answer briefly. [/INST]"""
         try:
-            res = _llama_model(prompt, max_tokens=50)
+            with _llama_lock:
+                res = _llama_model(prompt, max_tokens=50)
             text = res["choices"][0]["text"].strip()
             return text
         except Exception as e:
@@ -227,7 +212,8 @@ def zero_shot_fallback_agent(image_description: str, query: str) -> str:
             return f"I cannot confidently answer about {query}."
             
     elif _classifier is not None:
-        result = _classifier(image_description, candidate_labels=[query, "other"])
+        with _classifier_lock:
+            result = _classifier(image_description, candidate_labels=[query, "other"])
         if result['labels'][0] == query and result['scores'][0] > 0.6:
             return f"Yes, I detect {query} in the scene."
         else:
@@ -691,7 +677,8 @@ class EpistemicUncertaintyQuantifier:
     quietly widening a threshold.
     """
 
-    HIGH_DOUBT = 0.10   # variance of confidence across the window
+    HIGH_DOUBT = 0.04   # variance >= 0.04 (std >= 0.20) across the window indicates instability
+    MAX_TRACKS = 512
     method = "temporal-variance (not MC-dropout; the ONNX path does not expose dropout)"
 
     def __init__(self, window: int = 12):
@@ -700,9 +687,19 @@ class EpistemicUncertaintyQuantifier:
 
     def observe(self, track_id: str, confidence: float) -> dict:
         key = str(track_id)
+        try:
+            val = float(confidence)
+        except (TypeError, ValueError):
+            val = 0.0
+        if not math.isfinite(val):
+            val = 0.0
+        val = max(0.0, min(1.0, val))
         if key not in self._tracks:
+            if len(self._tracks) >= self.MAX_TRACKS:
+                oldest = next(iter(self._tracks))
+                self._tracks.pop(oldest, None)
             self._tracks[key] = collections.deque(maxlen=self._window)
-        self._tracks[key].append(float(confidence))
+        self._tracks[key].append(val)
         return self.quantify(key)
 
     def quantify(self, track_id: str) -> dict:
@@ -930,11 +927,19 @@ class OODDataShiftDetector:
         self.confidence_history = collections.deque(maxlen=5)
 
     def check_shift(self, current_confidence: float, weather_condition: str) -> str:
-        self.confidence_history.append(current_confidence)
+        try:
+            conf = float(current_confidence)
+        except (TypeError, ValueError):
+            conf = 0.0
+        if not math.isfinite(conf):
+            conf = 0.0
+        conf = max(0.0, min(1.0, conf))
+        self.confidence_history.append(conf)
         moving_avg = statistics.mean(self.confidence_history)
-        
+
+        weather = str(weather_condition or "").strip().lower()
         if moving_avg < 0.4:
-            if weather_condition in ["heavy fog", "snowstorm", "monsoon"]:
+            if weather in ("heavy fog", "snowstorm", "monsoon", "fog", "rain"):
                 return "SYSTEM DEGRADATION: Extreme weather is causing AI vision failure. Rely strictly on cane."
             return "SYSTEM DEGRADATION: Unknown data shift causing low confidence. Proceed with caution."
         return "AI confidence nominal."
