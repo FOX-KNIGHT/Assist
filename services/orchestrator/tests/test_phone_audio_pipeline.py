@@ -320,12 +320,23 @@ class TestAudioStatusEndpoint:
         assert isinstance(result, bool)
 
         import shutil
+        import sys
+        has_sounddevice = False
+        try:
+            import sounddevice  # noqa: F401
+            has_sounddevice = True
+        except Exception:
+            pass
+        has_simpleaudio = False
         try:
             import simpleaudio  # noqa: F401
-            expected = True
+            has_simpleaudio = True
         except Exception:
-            expected = bool(any(shutil.which(p)
-                                for p in ("ffplay", "avplay", "aplay", "ffmpeg")))
+            pass
+        players = ["ffplay", "avplay", "aplay", "ffmpeg"]
+        if sys.platform == "darwin":
+            players.append("afplay")
+        expected = bool(has_sounddevice or has_simpleaudio or any(shutil.which(p) for p in players))
         assert result == expected
 
     def test_a_laptop_only_target_is_diagnosed_explicitly(self, main_module):

@@ -3,6 +3,12 @@ sources produce — not invented examples. The "dropped" and JSON-detection case
 what a manual check during development caught missing/worth adding; kept as regression tests
 rather than only living in that one-off check.
 """
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ.setdefault("IPC_SECRET", "loghubtest")
+
 from main import SystemLogHub
 
 
@@ -24,14 +30,14 @@ def test_plain_info_default():
 
 
 def test_json_level_field_takes_priority_over_keywords():
-    # A JSON line whose MESSAGE contains no alarming keyword but whose real level is WARNING.
-    line = '{"timestamp": "t", "level": "WARNING", "module": "rag", "message": "no LLM available"}'
+    # JSON level must win even when message contains conflicting severity keywords.
+    line = '{"timestamp": "t", "level": "WARNING", "module": "rag", "message": "nominal ok"}'
     assert SystemLogHub._classify_level(line) == "WARN"
 
-    line = '{"timestamp": "t", "level": "ERROR", "module": "main", "message": "vision offline"}'
+    line = '{"timestamp": "t", "level": "ERROR", "module": "main", "message": "all systems good"}'
     assert SystemLogHub._classify_level(line) == "ERROR"
 
-    line = '{"timestamp": "t", "level": "INFO", "module": "main", "message": "vision source: webcam"}'
+    line = '{"timestamp": "t", "level": "INFO", "module": "main", "message": "zero errors encountered"}'
     assert SystemLogHub._classify_level(line) == "INFO"
 
 
