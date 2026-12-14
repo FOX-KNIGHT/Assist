@@ -1,0 +1,2301 @@
+{
+  "generated_from": "source comments only \u2014 see the module docstring; a comment is not a working feature",
+  "total_blueprint_features": 135,
+  "referenced": 125,
+  "hardware_referenced": 10,
+  "software_referenced": 115,
+  "missing": [
+    2,
+    5,
+    8,
+    9,
+    10,
+    11,
+    12,
+    14,
+    17,
+    18
+  ],
+  "features": [
+    {
+      "id": 1,
+      "name": "& 118: Dynamic Graph Routing with NetworkX",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 10,
+          "text": "# Feature 1 & 118: Dynamic Graph Routing with NetworkX"
+        },
+        {
+          "path": "services/orchestrator/tests/test_critical_paths.py",
+          "line": 18,
+          "text": "# Feature 1 & 118: RoutingEngine"
+        },
+        {
+          "path": "services/orchestrator/tests/test_feature_matrix.py",
+          "line": 77,
+          "text": "'Feature 1: Visual Studio 2022' out of it."
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Wearable Haptic Belt API Stub",
+      "sites": [
+        {
+          "path": "services/orchestrator/physical_hardware_client.py",
+          "line": 35,
+          "text": "# Feature 3: Wearable Haptic Belt API Stub"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Smartphone IMU / Accelerometer bridge (MPU6050)",
+      "sites": [
+        {
+          "path": "services/orchestrator/bridges/imu_bridge.py",
+          "line": 7,
+          "text": "# Feature 4: Smartphone IMU / Accelerometer bridge (MPU6050)"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Dynamic Camera Calibration (AR-01 / SC-06)",
+      "sites": [
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 102,
+          "text": "// Feature 6: Dynamic Camera Calibration (AR-01 / SC-06)"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Neural Interface P300 Hooks",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/main.rs",
+          "line": 364,
+          "text": "// Feature 7: Neural Interface P300 Hooks"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "name": "Edge TPU Coprocessor / NPU Offloading",
+      "sites": [
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 151,
+          "text": "// Feature 13: Edge TPU Coprocessor / NPU Offloading"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "name": ", 16, 25, 28 & 29: Semantic Size Constancy, Overhangs & Reflection Rejection",
+      "sites": [
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 376,
+          "text": "// Feature 15 & 16: Solid-State LiDAR & Ultrasonic Fusion API Stub"
+        },
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 494,
+          "text": "// 2C. Feature 15, 16, 25, 28 & 29: Semantic Size Constancy, Overhangs & Reflection Rejection"
+        },
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 497,
+          "text": "// Feature 15 & 16: Hardware Depth Override"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "name": "Solid-State LiDAR Puck bridge",
+      "sites": [
+        {
+          "path": "services/orchestrator/bridges/lidar_bridge.py",
+          "line": 6,
+          "text": "# Feature 16: Solid-State LiDAR Puck bridge"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "name": "parses an NMEA GGA sentence into a position fix",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 178,
+          "text": "\"\"\"Feature 19: parses an NMEA GGA sentence into a position fix."
+        },
+        {
+          "path": "services/orchestrator/bridges/gps_bridge.py",
+          "line": 7,
+          "text": "# Feature 19: Dual-Band RTK GPS Receiver bridge"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "name": "Tactile Braille Smartwatch Interface",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/telemetry.rs",
+          "line": 36,
+          "text": "// Feature 20: Tactile Braille Smartwatch Interface"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "name": "rewrites COCO labels; 'a two-wheeler' is not what a person says",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 51,
+          "text": "# Feature 21: \"Indic-YOLO\" Fine-Tuning"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 53,
+          "text": "\"\"\"Feature 21: Indic-YOLO adaptation layer."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1016,
+          "text": "self.indic_adapter = perception.IndicClassAdapter()              # Feature 21"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1561,
+          "text": "# 2b. FEATURE 21: INDIC-YOLO TAXONOMY ADAPTATION"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1967,
+          "text": "# \"autorickshaw\" is here because Feature 21 rewrites qualifying COCO detections to that"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 2117,
+          "text": "# Blueprint #51 \u2014 widen the buffer for unpredictable classes (Feature 21 supplies"
+        },
+        {
+          "path": "services/orchestrator/speech_composer.py",
+          "line": 54,
+          "text": "# Labels that read badly with a naive article, or that the Indic adapter (Feature 21) invents."
+        },
+        {
+          "path": "services/orchestrator/tests/test_speech_composer.py",
+          "line": 114,
+          "text": "\"\"\"Feature 21 rewrites COCO labels; 'a two-wheeler' is not what a person says.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 40,
+          "text": "\"\"\"Feature 21.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 56,
+          "text": "# An autorickshaw must not inherit a car's mass \u2014 that is the whole point of Feature 21."
+        },
+        {
+          "path": "services/orchestrator/tests/test_latency_cuts.py",
+          "line": 40,
+          "text": "\"\"\"The C++ uses `find(...) != npos`, not equality. Feature 21 rewrites COCO labels"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "name": "fires before classification: it knows something moved fast, not what",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 126,
+          "text": "# Feature 22: Sub-Millisecond Peripheral Vision Override"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 128,
+          "text": "\"\"\"Feature 22: the flinch reflex \u2014 bypasses YOLO entirely."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1017,
+          "text": "self.peripheral = perception.PeripheralVisionOverride()          # Feature 22"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1520,
+          "text": "# 1b. FEATURE 22: SUB-MILLISECOND PERIPHERAL VISION OVERRIDE"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1877,
+          "text": "# Feature 22: the reflex outranks everything the slow path concluded."
+        },
+        {
+          "path": "services/orchestrator/tests/test_speech_composer.py",
+          "line": 50,
+          "text": "\"\"\"Feature 22 fires before classification: it knows something moved fast, not what.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 79,
+          "text": "\"\"\"Feature 22.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "name": "Foveated AI Inference (MOG2 motion crops + periodic full-frame scan)",
+      "sites": [
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 383,
+          "text": "// Feature 23: Foveated AI Inference (MOG2 motion crops + periodic full-frame scan)"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "name": "multi-frame optical/temporal averaging (not learned SR)",
+      "sites": [
+        {
+          "path": "services/orchestrator/vision.py",
+          "line": 283,
+          "text": "\"\"\"[CLASSICAL] Feature 24: multi-frame optical/temporal averaging (not learned SR).\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "name": "Semantic Size Constancy (Fallback if LiDAR fails)",
+      "sites": [
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 503,
+          "text": "// Feature 25: Semantic Size Constancy (Fallback if LiDAR fails)"
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "name": "Topographical Surface Segmentation & Feature 27: Negative Obstacle Detection",
+      "sites": [
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 456,
+          "text": "// Feature 26: Topographical Surface Segmentation & Feature 27: Negative Obstacle Detection"
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "name": "Topographical Surface Segmentation & Feature 27: Negative Obstacle Detection",
+      "sites": [
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 456,
+          "text": "// Feature 26: Topographical Surface Segmentation & Feature 27: Negative Obstacle Detection"
+        },
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 474,
+          "text": "// Feature 27: Negative Obstacle Detection (Sobel Y-gradient drop-off contour scan)"
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "name": "Overhang Detection",
+      "sites": [
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 521,
+          "text": "// Feature 28: Overhang Detection"
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "name": "Physics-Aware Reflection Rejection",
+      "sites": [
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 526,
+          "text": "// Feature 29: Physics-Aware Reflection Rejection"
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "name": "dense-optical-flow read of which way the crowd is actually moving",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 191,
+          "text": "# Feature 30: Crowd Fluidity Engine"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 193,
+          "text": "\"\"\"Feature 30: dense-optical-flow read of which way the crowd is actually moving."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1062,
+          "text": "# crowd engine (Feature 30) needs."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1647,
+          "text": "crowd = perception.crowd_fluidity(self._prev_gray, gray)  # Feature 30"
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 118,
+          "text": "\"\"\"Feature 30.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "name": "measures stair rise/run and emits a footfall cadence",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 245,
+          "text": "# Feature 31: Step/Staircase Kinematic Metronome"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 248,
+          "text": "\"\"\"Feature 31: measures stair rise/run and emits a footfall cadence."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 139,
+          "text": "\"\"\"Feature 31.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "name": "projects the next safe footfalls over uneven ground",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 331,
+          "text": "# Feature 32: Foothold Trajectory (Quadruped Model)"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 334,
+          "text": "\"\"\"Feature 32: projects the next safe footfalls over uneven ground."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 164,
+          "text": "\"\"\"Feature 32.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 33,
+      "name": "Distinguish likely foliage (False) from solid obstacles (True)",
+      "sites": [
+        {
+          "path": "services/orchestrator/vision.py",
+          "line": 306,
+          "text": "\"\"\"Feature 33: Distinguish likely foliage (False) from solid obstacles (True).\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 34,
+      "name": "recovers true north from the sun's azimuth and a shadow direction",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 402,
+          "text": "# Feature 34: Solar-Shadow Navigation"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 405,
+          "text": "\"\"\"Feature 34: recovers true north from the sun's azimuth and a shadow direction."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 184,
+          "text": "\"\"\"Feature 34.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "name": "guides the user's hand onto a door handle or a dropped object",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 512,
+          "text": "# Feature 35: Micro-Navigation (Hand-Tracking)"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 514,
+          "text": "\"\"\"Feature 35: guides the user's hand onto a door handle or a dropped object."
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 940,
+          "text": "into a reach instruction \u2014 the same guidance vocabulary Feature 35 uses, so the user learns"
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 211,
+          "text": "\"\"\"Feature 35.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "name": "Deep-Sort ID Persistence (IoU + aspect-ratio Kalman tracker proxy)",
+      "sites": [
+        {
+          "path": "native/vision_core/KalmanTracker.cpp",
+          "line": 2,
+          "text": "// Feature 36: Deep-Sort ID Persistence (IoU + aspect-ratio Kalman tracker proxy)"
+        }
+      ]
+    },
+    {
+      "id": 37,
+      "name": "'s OCR. Route numbers are short alphanumeric tokens on a high-contrast",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 575,
+          "text": "# Feature 37: OCR in the Wild"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 577,
+          "text": "\"\"\"Feature 37: reads street signs and moving bus text."
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 898,
+          "text": "Built on Feature 37's OCR. Route numbers are short alphanumeric tokens on a high-contrast"
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "name": "tracks the mechanical hinge of an opening door",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 619,
+          "text": "# Feature 38: Semantic Keypoint Tracking"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 621,
+          "text": "\"\"\"Feature 38: tracks the mechanical hinge of an opening door."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1018,
+          "text": "self.door_tracker = perception.DoorHingeTracker()                # Feature 38"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1662,
+          "text": "door = self.door_tracker.update(frame)                         # Feature 38"
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 290,
+          "text": "\"\"\"Feature 38.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 39,
+      "name": "strips rain streaks and snowflakes from the feed",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 684,
+          "text": "# Feature 39: Rain/Snow Removal"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 686,
+          "text": "\"\"\"Feature 39: strips rain streaks and snowflakes from the feed."
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "name": "undistorts fisheye warp so the depth maths stays honest",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 720,
+          "text": "# Feature 40: Dynamic Lens Distortion Correction"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 722,
+          "text": "\"\"\"Feature 40: undistorts fisheye warp so the depth maths stays honest."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1019,
+          "text": "self.lens = perception.LensDistortionCorrector()                 # Feature 40"
+        }
+      ]
+    },
+    {
+      "id": 41,
+      "name": "recovers detail lost to sun glare via local tone mapping",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 763,
+          "text": "# Feature 41: Glare-Reduction / HDR Fusion"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 765,
+          "text": "\"\"\"Feature 41: recovers detail lost to sun glare via local tone mapping."
+        }
+      ]
+    },
+    {
+      "id": 42,
+      "name": "hunts for the yellow tactile guide path on a sidewalk",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 798,
+          "text": "# Feature 42: Tactile Paving Detection"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 800,
+          "text": "\"\"\"Feature 42: hunts for the yellow tactile guide path on a sidewalk."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1658,
+          "text": "paving = perception.detect_tactile_paving(frame)               # Feature 42"
+        }
+      ]
+    },
+    {
+      "id": 43,
+      "name": "finds the glossy specular sheen that means a wet, slippery floor",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 848,
+          "text": "# Feature 43: Specular Highlight Spill Detection"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 850,
+          "text": "\"\"\"Feature 43: finds the glossy specular sheen that means a wet, slippery floor."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1654,
+          "text": "wet = perception.detect_wet_floor(frame)                       # Feature 43"
+        }
+      ]
+    },
+    {
+      "id": 44,
+      "name": "Simple Linear Trajectory Projection (Formerly T-SDF stub)",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 81,
+          "text": "# Feature 44: Simple Linear Trajectory Projection (Formerly T-SDF stub)"
+        }
+      ]
+    },
+    {
+      "id": 45,
+      "name": "Kinematic Danger Index (Simple Smoother)",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 20,
+          "text": "# Feature 45: Kinematic Danger Index (Simple Smoother)"
+        }
+      ]
+    },
+    {
+      "id": 46,
+      "name": "(Continued): Dynamic Mass Estimation (No hardcoding)",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 49,
+          "text": "# Feature 46: Semantic Lethality Weighting"
+        },
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 54,
+          "text": "# Feature 46 (Continued): Dynamic Mass Estimation (No hardcoding)"
+        }
+      ]
+    },
+    {
+      "id": 47,
+      "name": "Human Pose Kinematics",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 35,
+          "text": "# Feature 47: Human Pose Kinematics"
+        }
+      ]
+    },
+    {
+      "id": 48,
+      "name": "TTR vs. TTC Delta Thresholding",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 61,
+          "text": "# Feature 48: TTR vs. TTC Delta Thresholding"
+        }
+      ]
+    },
+    {
+      "id": 49,
+      "name": "Basic Grid Center Search (Formerly Fluid-Dynamics Density stub)",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 150,
+          "text": "# Feature 49: Basic Grid Center Search (Formerly Fluid-Dynamics Density stub)"
+        },
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 152,
+          "text": "# Feature 49: Finds the coordinate with the lowest crowd/obstacle density"
+        }
+      ]
+    },
+    {
+      "id": 50,
+      "name": "Behavioral Trajectory (\"Jugaad\" Intent)",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 87,
+          "text": "# Feature 50: Behavioral Trajectory (\"Jugaad\" Intent)"
+        }
+      ]
+    },
+    {
+      "id": 51,
+      "name": "(Contextual Erratism Scoring): how much extra buffer this class",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 71,
+          "text": "# Feature 51: Contextual Erratism Scoring"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 67,
+          "text": "# Erratism feeds Feature 51 (Contextual Erratism Scoring): how much extra buffer this class"
+        }
+      ]
+    },
+    {
+      "id": 52,
+      "name": "Pre-Cognitive Physics Prediction",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 92,
+          "text": "# Feature 52: Pre-Cognitive Physics Prediction"
+        }
+      ]
+    },
+    {
+      "id": 53,
+      "name": "Elastic Collision Physics Engine",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 110,
+          "text": "# Feature 53: Elastic Collision Physics Engine"
+        }
+      ]
+    },
+    {
+      "id": 54,
+      "name": "Centrifugal Force Modeling",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 126,
+          "text": "# Feature 54: Centrifugal Force Modeling"
+        }
+      ]
+    },
+    {
+      "id": 55,
+      "name": "Pedestrian Social Force Model",
+      "sites": [
+        {
+          "path": "services/julia_physics/social_force.jl",
+          "line": 2,
+          "text": "# Feature 55: Pedestrian Social Force Model"
+        }
+      ]
+    },
+    {
+      "id": 56,
+      "name": "Non-Rigid Body Threat Modeling",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 40,
+          "text": "# Feature 56: Non-Rigid Body Threat Modeling"
+        }
+      ]
+    },
+    {
+      "id": 57,
+      "name": "Viscosity Estimation",
+      "sites": [
+        {
+          "path": "services/julia_physics/kalman_physics.jl",
+          "line": 160,
+          "text": "# Feature 57: Viscosity Estimation"
+        }
+      ]
+    },
+    {
+      "id": 58,
+      "name": "Calculates velocity based on horn pitch shifts (Doppler Effect)",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 127,
+          "text": "Feature 58: Calculates velocity based on horn pitch shifts (Doppler Effect)."
+        },
+        {
+          "path": "services/orchestrator/tests/test_critical_paths.py",
+          "line": 56,
+          "text": "# Feature 58: AudioProcessor Doppler"
+        }
+      ]
+    },
+    {
+      "id": 59,
+      "name": "Acoustic Material Spectrogram",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 454,
+          "text": "Feature 59: Acoustic Material Spectrogram"
+        }
+      ]
+    },
+    {
+      "id": 60,
+      "name": "Passive echolocation to map walls using Cross-Correlation",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 237,
+          "text": "Feature 60: Passive echolocation to map walls using Cross-Correlation."
+        }
+      ]
+    },
+    {
+      "id": 61,
+      "name": "Acoustic Honk-Filtering",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 295,
+          "text": "Feature 61: Acoustic Honk-Filtering."
+        }
+      ]
+    },
+    {
+      "id": 62,
+      "name": "keeps working via its keyword list",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 37,
+          "text": "# refused to start \u2014 over a sentiment classifier used by one non-safety feature (Feature 62's"
+        },
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 75,
+          "text": "# the optional dependency is absent. Feature 62 keeps working via its keyword list."
+        },
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 315,
+          "text": "\"\"\"Analyzes transcriptions to detect hostile intent (Feature 62).\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 63,
+      "name": "Analyzes vocal tremors for panic",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 341,
+          "text": "Feature 63: Analyzes vocal tremors for panic."
+        }
+      ]
+    },
+    {
+      "id": 64,
+      "name": "Deceptive Proxemics Tracker",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 687,
+          "text": "Feature 64: Deceptive Proxemics Tracker"
+        }
+      ]
+    },
+    {
+      "id": 65,
+      "name": "companion: is the currently-speaking voice the one we locked onto?",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 472,
+          "text": "# Feature 65: Speaker Diarization Target Lock"
+        },
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 475,
+          "text": "\"\"\"Feature 65: isolates one aggressive voice out of a loud crowd."
+        },
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 538,
+          "text": "\"\"\"Feature 65 companion: is the currently-speaking voice the one we locked onto?"
+        },
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 555,
+          "text": "\"\"\"Mean spectral centroid over fixed-length voiced segments (shared by Feature 65).\"\"\""
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 448,
+          "text": "\"\"\"Feature 65.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 66,
+      "name": "[MOCK] Detects choking or falling impacts",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 367,
+          "text": "Feature 66: [MOCK] Detects choking or falling impacts."
+        }
+      ]
+    },
+    {
+      "id": 67,
+      "name": "Matches footstep audio to known profiles using MFCCs and Cosine Similarity",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 401,
+          "text": "Feature 67: Matches footstep audio to known profiles using MFCCs and Cosine Similarity."
+        }
+      ]
+    },
+    {
+      "id": 68,
+      "name": "companion: 0..1 estimate of how wind-dominated the buffer is",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 567,
+          "text": "# Feature 68: Wind Noise Cancellation"
+        },
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 569,
+          "text": "\"\"\"Feature 68: subtracts wind buffeting using the two microphones."
+        },
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 597,
+          "text": "\"\"\"Feature 68 companion: 0..1 estimate of how wind-dominated the buffer is."
+        }
+      ]
+    },
+    {
+      "id": 69,
+      "name": "Detects malicious whispering based on low volume and specific spectral centroid",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 434,
+          "text": "Feature 69: Detects malicious whispering based on low volume and specific spectral centroid."
+        }
+      ]
+    },
+    {
+      "id": 70,
+      "name": "delay-and-sum beamforming \u2014 points the mic array like a torch",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 615,
+          "text": "# Feature 70: Phased Array Acoustic Beamforming"
+        },
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 618,
+          "text": "\"\"\"Feature 70: delay-and-sum beamforming \u2014 points the mic array like a torch."
+        }
+      ]
+    },
+    {
+      "id": 71,
+      "name": "Dynamic Emotional Prosody",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 1788,
+          "text": "# Feature 71: Dynamic Emotional Prosody"
+        }
+      ]
+    },
+    {
+      "id": 72,
+      "name": "Applies Interaural Level Difference (ILD) and Interaural Time Difference (ITD)",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 1482,
+          "text": "Feature 72: Applies Interaural Level Difference (ILD) and Interaural Time Difference (ITD)."
+        }
+      ]
+    },
+    {
+      "id": 73,
+      "name": "Military Semantic Compression",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 1460,
+          "text": "# Feature 73: Military Semantic Compression"
+        }
+      ]
+    },
+    {
+      "id": 74,
+      "name": "Switches to loud male voice for critical threats by digitally mixing",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 1841,
+          "text": "Feature 74: Switches to loud male voice for critical threats by digitally mixing."
+        }
+      ]
+    },
+    {
+      "id": 75,
+      "name": "reshapes the voice for transmission through the skull",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 1413,
+          "text": "# Feature 75: Bone-Conduction EQ"
+        },
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 1416,
+          "text": "\"\"\"Feature 75: reshapes the voice for transmission through the skull."
+        }
+      ]
+    },
+    {
+      "id": 76,
+      "name": "normalise a language request to a supported code, defaulting to English",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 1386,
+          "text": "# Feature 76: Multilingual Indic TTS"
+        },
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 1398,
+          "text": "\"\"\"Feature 76: normalise a language request to a supported code, defaulting to English."
+        },
+        {
+          "path": "services/orchestrator/routers/voice.py",
+          "line": 31,
+          "text": "\"\"\"Feature 76: Multilingual Indic TTS.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 77,
+      "name": "is the *user* talking right now? If so, the TTS must not speak over them",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 652,
+          "text": "# Feature 77: Voice-Activity Detection (VAD)"
+        },
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 654,
+          "text": "\"\"\"Feature 77: is the *user* talking right now? If so, the TTS must not speak over them."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 394,
+          "text": "\"\"\"Feature 77.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 78,
+      "name": "Emits specific musical pitches based on color",
+      "sites": [
+        {
+          "path": "services/orchestrator/audio.py",
+          "line": 1865,
+          "text": "Feature 78: Emits specific musical pitches based on color."
+        }
+      ]
+    },
+    {
+      "id": 79,
+      "name": "Proactive Self-Querying RAG",
+      "sites": [
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 956,
+          "text": "Feature 79: Proactive Self-Querying RAG."
+        }
+      ]
+    },
+    {
+      "id": 80,
+      "name": "Episodic Memory Consolidation",
+      "sites": [
+        {
+          "path": "services/orchestrator/memory_consolidation.py",
+          "line": 19,
+          "text": "# Feature 80: Episodic Memory Consolidation"
+        }
+      ]
+    },
+    {
+      "id": 81,
+      "name": "Semantic Memory Pruning",
+      "sites": [
+        {
+          "path": "services/orchestrator/memory_consolidation.py",
+          "line": 135,
+          "text": "Feature 81: Semantic Memory Pruning"
+        }
+      ]
+    },
+    {
+      "id": 82,
+      "name": "Chain-of-Thought (CoT) Threat Logs",
+      "sites": [
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 993,
+          "text": "Feature 82: Chain-of-Thought (CoT) Threat Logs."
+        }
+      ]
+    },
+    {
+      "id": 83,
+      "name": "Spatial Memory & Object Logging",
+      "sites": [
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 724,
+          "text": "# Feature 83: Spatial Memory & Object Logging"
+        }
+      ]
+    },
+    {
+      "id": 84,
+      "name": "Contextual Scene Navigation",
+      "sites": [
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 811,
+          "text": "\"\"\"Feature 84: Contextual Scene Navigation.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 85,
+      "name": "OCR + RAG",
+      "sites": [
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 829,
+          "text": "\"\"\"Feature 85: OCR + RAG.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 86,
+      "name": "support: reject chunks that would be nonsense spoken aloud",
+      "sites": [
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 349,
+          "text": "# Feature 86: Interactive Voice Manual"
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 351,
+          "text": "\"\"\"Feature 86: the system explains itself, out of its own documentation."
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 466,
+          "text": "\"\"\"Feature 86 support: reduce Markdown to speakable prose."
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 484,
+          "text": "\"\"\"Feature 86 support: reject chunks that would be nonsense spoken aloud.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 892,
+          "text": "\"\"\"Feature 86.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 87,
+      "name": "Forgetting Curve Algorithms with LLM Summarization",
+      "sites": [
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 899,
+          "text": "\"\"\"Feature 87: Forgetting Curve Algorithms with LLM Summarization.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 88,
+      "name": "the user asks in Hindi, the store is in English, the answer comes back in Hindi",
+      "sites": [
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 495,
+          "text": "# Feature 88: Federated Cross-Lingual RAG"
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 497,
+          "text": "\"\"\"Feature 88: the user asks in Hindi, the store is in English, the answer comes back in Hindi."
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 567,
+          "text": "\"\"\"Feature 88 support: script-based language detection."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 815,
+          "text": "\"\"\"Feature 88.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 89,
+      "name": "reports what changed about an entity at a place inside the window",
+      "sites": [
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 600,
+          "text": "# Feature 89: Temporal Knowledge Graphs"
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 603,
+          "text": "\"\"\"Feature 89: tracks how the environment changes week to week."
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 625,
+          "text": "\"\"\"Feature 89: reports what changed about an entity at a place inside the window.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 651,
+          "text": "\"\"\"Feature 89: everything that changed recently, for the caregiver dashboard.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 840,
+          "text": "\"\"\"Feature 89.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 90,
+      "name": "chunks by sentence boundary, never mid-thought",
+      "sites": [
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 280,
+          "text": "# Feature 90: Syntactic Chunking"
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 283,
+          "text": "\"\"\"Feature 90: chunks by sentence boundary, never mid-thought."
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 328,
+          "text": "\"\"\"Ingests free text into episodic memory using Feature 90 chunking. Returns chunk count.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 788,
+          "text": "\"\"\"Feature 90.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 91,
+      "name": "retrieves memories that match the user's current emotional state",
+      "sites": [
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 669,
+          "text": "# Feature 91: Emotional Vector Alignment"
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 678,
+          "text": "\"\"\"Feature 91: retrieves memories that match the user's current emotional state."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 870,
+          "text": "\"\"\"Feature 91.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 92,
+      "name": "SHADOW EVALUATOR \u2014 the rigid veto, run BEFORE the probabilistic vote",
+      "sites": [
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 243,
+          "text": "# Feature 92: The \"Shadow\" Evaluator Agent"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 245,
+          "text": "\"\"\"Feature 92: the rigid agent that vetoes hallucinated LLM commands."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1020,
+          "text": "self.shadow_evaluator = ShadowEvaluatorAgent()                   # Feature 92"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1887,
+          "text": "# FEATURE 92: SHADOW EVALUATOR \u2014 the rigid veto, run BEFORE the probabilistic vote."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 508,
+          "text": "\"\"\"Feature 92.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 93,
+      "name": "whispers social cues a sighted person reads for free",
+      "sites": [
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 325,
+          "text": "# Feature 93: Social Dynamics Agent"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 327,
+          "text": "\"\"\"Feature 93: whispers social cues a sighted person reads for free."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1021,
+          "text": "self.social_agent = SocialDynamicsAgent()                        # Feature 93"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1859,
+          "text": "# Feature 93: Social Dynamics Agent"
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 544,
+          "text": "\"\"\"Feature 93.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 94,
+      "name": "Object Permanence\" Semantic Agent",
+      "sites": [
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 80,
+          "text": "# Feature 94: \"Object Permanence\" Semantic Agent"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 83,
+          "text": "Feature HACK-07 / Feature 94: Minimal Object Permanence Agent."
+        }
+      ]
+    },
+    {
+      "id": 95,
+      "name": "asks the user to fix the conditions the AI cannot fix itself",
+      "sites": [
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 400,
+          "text": "# Feature 95: Symbiotic Human-in-the-Loop Agent"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 402,
+          "text": "\"\"\"Feature 95: asks the user to fix the conditions the AI cannot fix itself."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1022,
+          "text": "self.hitl_agent = SymbioticHITLAgent()                           # Feature 95"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1675,
+          "text": "# 3c. FEATURE 95: SYMBIOTIC HUMAN-IN-THE-LOOP"
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 571,
+          "text": "\"\"\"Feature 95.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 96,
+      "name": "Temporal Planning Agent \u2014 advance any multi-step goal the user set",
+      "sites": [
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 481,
+          "text": "# Feature 96: Temporal Planning Agent"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 483,
+          "text": "\"\"\"Feature 96: orchestrates multi-step physical goals."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1023,
+          "text": "self.planner = TemporalPlanningAgent()                           # Feature 96"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1867,
+          "text": "# Feature 96: Temporal Planning Agent \u2014 advance any multi-step goal the user set."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 602,
+          "text": "\"\"\"Feature 96.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 97,
+      "name": "actively attacks the primary route to find what it missed",
+      "sites": [
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 579,
+          "text": "# Feature 97: The \"Devil's Advocate\" Agent"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 581,
+          "text": "\"\"\"Feature 97: actively attacks the primary route to find what it missed."
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 246,
+          "text": "act on. The Devil's Advocate (Feature 97) and the micro-branching planner (Feature 120)"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1024,
+          "text": "self.devils_advocate = DevilsAdvocateAgent()                     # Feature 97"
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 636,
+          "text": "\"\"\"Feature 97.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 98,
+      "name": "Privacy-Preserving Face Blurring (Edge Level)",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/privacy.rs",
+          "line": 9,
+          "text": "// Feature 98: Privacy-Preserving Face Blurring"
+        },
+        {
+          "path": "native/vision_core/HybridVisionEngine.cpp",
+          "line": 576,
+          "text": "// 4. Feature 98: Privacy-Preserving Face Blurring (Edge Level)"
+        }
+      ]
+    },
+    {
+      "id": 99,
+      "name": "Byzantine Fault Tolerance (Camera Swarm)",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/sanity.rs",
+          "line": 42,
+          "text": "// Feature 99: Byzantine Fault Tolerance"
+        },
+        {
+          "path": "native/safety_governance/src/main.rs",
+          "line": 567,
+          "text": "// Feature 99: Byzantine Fault Tolerance (Camera Swarm)"
+        }
+      ]
+    },
+    {
+      "id": 100,
+      "name": "Zero-Shot Fallback Agent",
+      "sites": [
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 188,
+          "text": "# Feature 100: Zero-Shot Fallback Agent"
+        }
+      ]
+    },
+    {
+      "id": 101,
+      "name": "Black Box\" Flight Data Recorder",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/blackbox.rs",
+          "line": 2,
+          "text": "// Feature 101: \"Black Box\" Flight Data Recorder"
+        }
+      ]
+    },
+    {
+      "id": 102,
+      "name": "Real-Time Temporal Consistency Monitor",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/sanity.rs",
+          "line": 3,
+          "text": "// Feature 102: Real-Time Temporal Consistency Monitor"
+        },
+        {
+          "path": "services/orchestrator/rag.py",
+          "line": 850,
+          "text": "\"\"\"Feature 102: Temporal Consistency Monitor."
+        }
+      ]
+    },
+    {
+      "id": 103,
+      "name": "surface accumulated doubt rather than acting confident about a guess",
+      "sites": [
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 665,
+          "text": "# Feature 103: Epistemic Uncertainty Quantifier"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 667,
+          "text": "\"\"\"Feature 103: measures how much the AI actually doubts itself."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1025,
+          "text": "self.uncertainty = EpistemicUncertaintyQuantifier()              # Feature 103"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1599,
+          "text": "# 2c. FEATURE 103 / 104: DOUBT AND ATTENTION CHECKS"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1872,
+          "text": "# Feature 103: surface accumulated doubt rather than acting confident about a guess."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 665,
+          "text": "\"\"\"Feature 103.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 104,
+      "name": "checks the detector is looking at the object, not at a shadow",
+      "sites": [
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 725,
+          "text": "# Feature 104: Neural Activation Watchdog"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 727,
+          "text": "\"\"\"Feature 104: checks the detector is looking at the object, not at a shadow."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1026,
+          "text": "self.activation_watchdog = ActivationWatchdog()                  # Feature 104"
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 690,
+          "text": "\"\"\"Feature 104.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 105,
+      "name": "Inter-Process Heartbeat Monitor & Telemetry Watchdog",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/main.rs",
+          "line": 156,
+          "text": "// Feature 105: Inter-Process Heartbeat Monitor & Telemetry Watchdog"
+        }
+      ]
+    },
+    {
+      "id": 106,
+      "name": "OOD Data Shift Detector \u2014 now fed real ambient_light telemetry (see",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/sanity.rs",
+          "line": 15,
+          "text": "// Feature 106: OOD Data Shift Detector"
+        },
+        {
+          "path": "native/safety_governance/src/main.rs",
+          "line": 557,
+          "text": "// Feature 106: OOD Data Shift Detector \u2014 now fed real ambient_light telemetry (see"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 924,
+          "text": "\"\"\"Feature 106: Out-of-Distribution Data Shift Detector.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1088,
+          "text": "# Deep-scan fix: same pattern as last_ai_confidence above, for Rust's Feature 106 OOD"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1835,
+          "text": "# Feature 106: OOD Data Shift Detector"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 3657,
+          "text": "# Deep-scan fix: feeds Rust's Feature 106 OOD Data Shift Detector with the real"
+        },
+        {
+          "path": "services/orchestrator/tests/test_critical_paths.py",
+          "line": 83,
+          "text": "# Feature 106: OOD Data Shift Detector"
+        }
+      ]
+    },
+    {
+      "id": 107,
+      "name": "Guardian Angel Protocol",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/main.rs",
+          "line": 416,
+          "text": "// Feature 107: Guardian Angel Protocol"
+        },
+        {
+          "path": "native/safety_governance/src/main.rs",
+          "line": 535,
+          "text": "// Feature 107: Guardian Angel Protocol"
+        }
+      ]
+    },
+    {
+      "id": 108,
+      "name": "Explainable AI / XAI Buffer",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/xai.rs",
+          "line": 12,
+          "text": "// Feature 108: Explainable AI / XAI Buffer"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 229,
+          "text": "\"\"\"Feature 108: Explainable AI (XAI) Buffer.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/tests/test_critical_paths.py",
+          "line": 151,
+          "text": "# Feature 108: ExplainableAI buffer"
+        }
+      ]
+    },
+    {
+      "id": 109,
+      "name": "heatmaps where the AI performs poorly",
+      "sites": [
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 781,
+          "text": "# Feature 109: Geographic Model Drift Monitor"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 783,
+          "text": "\"\"\"Feature 109: heatmaps where the AI performs poorly."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1027,
+          "text": "self.drift_monitor = GeographicDriftMonitor()                    # Feature 109"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1846,
+          "text": "# Feature 109: Geographic Model Drift Monitor"
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 714,
+          "text": "\"\"\"Feature 109.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 110,
+      "name": "System Latency Watchdog",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/main.rs",
+          "line": 403,
+          "text": "// Feature 110: System Latency Watchdog"
+        },
+        {
+          "path": "native/safety_governance/src/main.rs",
+          "line": 532,
+          "text": "// Feature 110: System Latency Watchdog"
+        }
+      ]
+    },
+    {
+      "id": 111,
+      "name": "sleeping the vision models when the user sits down, and Feature 113",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/main.rs",
+          "line": 582,
+          "text": "// Feature 111 & 112: Energy Management"
+        },
+        {
+          "path": "native/safety_governance/src/main.rs",
+          "line": 585,
+          "text": "// GAP rather than an oversight, recorded here so it stops being rediscovered: Feature 111"
+        },
+        {
+          "path": "native/safety_governance/src/main.rs",
+          "line": 592,
+          "text": "// (Feature 111) for the full state of this one."
+        },
+        {
+          "path": "native/safety_governance/src/energy.rs",
+          "line": 7,
+          "text": "// Feature 111: Energy-Aware Tracking"
+        },
+        {
+          "path": "services/orchestrator/motion_state.py",
+          "line": 9,
+          "text": "puts YOLO to sleep (blueprint Feature 111, Energy-Aware Tracking). Three things were wrong with"
+        },
+        {
+          "path": "services/orchestrator/motion_state.py",
+          "line": 15,
+          "text": "in a comment as \"Low variance (sitting)\". Feature 111 has been evaluating a hardcoded constant"
+        },
+        {
+          "path": "services/orchestrator/motion_state.py",
+          "line": 23,
+          "text": "distinction \u2014 Feature 111 sleeping the vision models when the user sits down, and Feature 113"
+        },
+        {
+          "path": "services/orchestrator/motion_state.py",
+          "line": 243,
+          "text": "# Blueprint Feature 111's actual input. Published so Rust's energy manager is finally"
+        },
+        {
+          "path": "services/orchestrator/vision_source.py",
+          "line": 901,
+          "text": "(`motion_state.ActivityClassifier`, and Rust's Feature 111 energy manager, which parses a"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 3732,
+          "text": "# MOTION-01 / blueprint Feature 111. `main.rs` has parsed a `variance` field out of"
+        },
+        {
+          "path": "services/orchestrator/tests/test_motion_state.py",
+          "line": 95,
+          "text": "\"\"\"The number Feature 111 acts on. energy.rs sleeps YOLO below 0.1; a walking user must"
+        },
+        {
+          "path": "services/orchestrator/tests/test_motion_state.py",
+          "line": 353,
+          "text": "\"\"\"A real low reading must reach Rust \u2014 that is what Feature 111 exists to act on. The"
+        }
+      ]
+    },
+    {
+      "id": 112,
+      "name": "Model Quantization Watchdog",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/energy.rs",
+          "line": 35,
+          "text": "// Feature 112: Model Quantization Watchdog"
+        }
+      ]
+    },
+    {
+      "id": 113,
+      "name": "sleeping the vision models when the user sits down, and Feature 113",
+      "sites": [
+        {
+          "path": "services/orchestrator/motion_state.py",
+          "line": 23,
+          "text": "distinction \u2014 Feature 111 sleeping the vision models when the user sits down, and Feature 113"
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 647,
+          "text": "\"\"\"BUG-41 support: real familiarity signal for Feature 113."
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 664,
+          "text": "\"\"\"Feature 113: Stays silent on familiar routes to train cane skills."
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 767,
+          "text": "# Feature 113: Progressive Independence Mode"
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 769,
+          "text": "\"\"\"Feature 113 (S6): learns which *routes* are familiar, not just which places are."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1029,
+          "text": "self.independence_mode = RoutingEngine.IndependenceMode()        # Feature 113 (S6)"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1763,
+          "text": "# Feature 113: Progressive Independence Mode."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 1108,
+          "text": "\"\"\"Feature 113 (S6).\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 114,
+      "name": "Post-Trip Spatial Debriefing",
+      "sites": [
+        {
+          "path": "services/orchestrator/memory_consolidation.py",
+          "line": 92,
+          "text": "Feature 114: Post-Trip Spatial Debriefing."
+        }
+      ]
+    },
+    {
+      "id": 115,
+      "name": "suppresses low-value chatter exactly when the user is busiest",
+      "sites": [
+        {
+          "path": "apps/console/src/components/VitalsCard.tsx",
+          "line": 81,
+          "text": "{/* Feature 115: a 0..1 scene-demand score. Above ~0.75 the orchestrator"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 843,
+          "text": "# Feature 115: Cognitive Load Monitoring"
+        },
+        {
+          "path": "services/orchestrator/agents.py",
+          "line": 874,
+          "text": "\"\"\"Feature 115: suppresses low-value chatter exactly when the user is busiest."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1028,
+          "text": "self.load_monitor = CognitiveLoadMonitor()                       # Feature 115"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1030,
+          "text": "# Deep-scan fix: should_speak() (CognitiveLoadMonitor, Feature 115) gates WHETHER a"
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 2291,
+          "text": "# FEATURE 115: COGNITIVE LOAD MONITORING"
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 746,
+          "text": "\"\"\"Feature 115.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 116,
+      "name": "bearing, distance and accumulated drift back to a breadcrumb",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 261,
+          "text": "# Feature 116: Audio-Tactile Waypoints"
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 263,
+          "text": "\"\"\"Feature 116: leaves a virtual audio breadcrumb the user can walk back to."
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 286,
+          "text": "\"\"\"Feature 116: bearing, distance and accumulated drift back to a breadcrumb.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 997,
+          "text": "\"\"\"Feature 116.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 117,
+      "name": "node types that count as a place to recover in. Ordered by preference \u2014",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 674,
+          "text": "# Feature 117: node types that count as a place to recover in. Ordered by preference \u2014"
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 681,
+          "text": "\"\"\"Feature 117: routes to a real recoverable place when the user panics."
+        },
+        {
+          "path": "services/orchestrator/main.py",
+          "line": 1826,
+          "text": "# Feature 117: Safe Haven Emergency Routing"
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 1082,
+          "text": "\"\"\"Feature 117 (S13).\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 118,
+      "name": "support: the whole node sequence, not just the next step",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 108,
+          "text": "# Feature 118: Multi-Objective Routing (FASTEST / SAFEST / FAMILIAR)"
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 243,
+          "text": "\"\"\"Feature 118 support: the whole node sequence, not just the next step."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 975,
+          "text": "\"\"\"Feature 118.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 119,
+      "name": "Exploratory \"Wander\" Mode",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 587,
+          "text": "# Feature 119: Exploratory \"Wander\" Mode"
+        }
+      ]
+    },
+    {
+      "id": 120,
+      "name": "when the path is suddenly blocked, offer real choices \u2014 not just 'stop'",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 246,
+          "text": "act on. The Devil's Advocate (Feature 97) and the micro-branching planner (Feature 120)"
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 319,
+          "text": "# Feature 120: Tactical Micro-Branching"
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 322,
+          "text": "\"\"\"Feature 120: when the path is suddenly blocked, offer real choices \u2014 not just 'stop'."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 1030,
+          "text": "\"\"\"Feature 120.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 121,
+      "name": "guides via things the user can touch, not invisible lines",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 382,
+          "text": "# Feature 121: Semantic Landmark Routing"
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 392,
+          "text": "\"\"\"Feature 121: guides via things the user can touch, not invisible lines."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 1052,
+          "text": "\"\"\"Feature 121.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 122,
+      "name": "Serendipitous Detour Generation via LLM",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 597,
+          "text": "Feature 122: Serendipitous Detour Generation via LLM."
+        }
+      ]
+    },
+    {
+      "id": 123,
+      "name": "keeps a group of users walking as one coherent body",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 432,
+          "text": "# Feature 123: Synchronized Swarm Walking (Platoon Mode)"
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 434,
+          "text": "\"\"\"Feature 123: keeps a group of users walking as one coherent body."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 1064,
+          "text": "\"\"\"Feature 123.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 124,
+      "name": "(S9): describes the scene for its beauty, not its hazards",
+      "sites": [
+        {
+          "path": "services/orchestrator/vision.py",
+          "line": 237,
+          "text": "# Feature 124: Generative Aesthetic Description (Poet Mode)"
+        },
+        {
+          "path": "services/orchestrator/vision.py",
+          "line": 239,
+          "text": "\"\"\"Feature 124 (S9): describes the scene for its beauty, not its hazards.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 620,
+          "text": "Feature 124: Generative Aesthetic Description (Poet Mode)."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 1139,
+          "text": "\"\"\"Feature 124 (S9).\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 125,
+      "name": "VLM-based Currency Denomination Authentication",
+      "sites": [
+        {
+          "path": "services/orchestrator/vision.py",
+          "line": 197,
+          "text": "\"\"\"Feature 125: VLM-based Currency Denomination Authentication.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 126,
+      "name": "reads the route number off an approaching bus and matches the user's routes",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 894,
+          "text": "# Feature 126: Dynamic Public Transit Interfacing"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 896,
+          "text": "\"\"\"Feature 126: reads the route number off an approaching bus and matches the user's routes."
+        }
+      ]
+    },
+    {
+      "id": 127,
+      "name": "Scans ATMs for illegal card skimmers",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/privacy.rs",
+          "line": 23,
+          "text": "// Feature 127: Cyber-Physical Security"
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 882,
+          "text": "\"\"\"Feature 127: Scans ATMs for illegal card skimmers.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 128,
+      "name": "turns the corporate calendar into a leave-now instruction",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 523,
+          "text": "# Feature 128: Workspace Orchestration"
+        },
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 526,
+          "text": "\"\"\"Feature 128: turns the corporate calendar into a leave-now instruction."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 1203,
+          "text": "\"\"\"Feature 128.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 129,
+      "name": "Civic Accessibility Auditor",
+      "sites": [
+        {
+          "path": "native/safety_governance/src/telemetry.rs",
+          "line": 10,
+          "text": "// Feature 129: Civic Accessibility Auditor"
+        }
+      ]
+    },
+    {
+      "id": 130,
+      "name": "Analyzes fabric colors/textures for outfits using Gemini",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 812,
+          "text": "\"\"\"Feature 130: Analyzes fabric colors/textures for outfits using Gemini.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 131,
+      "name": ")",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 898,
+          "text": "# Stateful tracking for Feature 131"
+        },
+        {
+          "path": "services/orchestrator/test_phase1.py",
+          "line": 93,
+          "text": "# ADL monitoring (Feature 131)"
+        }
+      ]
+    },
+    {
+      "id": 132,
+      "name": "& 125: VLM Offline Safety (BUG-6 regression test)",
+      "sites": [
+        {
+          "path": "services/orchestrator/vision.py",
+          "line": 142,
+          "text": "\"\"\"Feature 132: VLM-based Medication Verification.\"\"\""
+        },
+        {
+          "path": "services/orchestrator/tests/test_critical_paths.py",
+          "line": 110,
+          "text": "# Feature 132 & 125: VLM Offline Safety (BUG-6 regression test)"
+        }
+      ]
+    },
+    {
+      "id": 133,
+      "name": "guides the user's hand to a named brand on a grocery shelf",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 935,
+          "text": "# Feature 133: Supermarket Shelf-Scanning"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 937,
+          "text": "\"\"\"Feature 133: guides the user's hand to a named brand on a grocery shelf."
+        }
+      ]
+    },
+    {
+      "id": 134,
+      "name": "counts how many pills have actually been poured into the hand",
+      "sites": [
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 988,
+          "text": "# Feature 134: Pharmaceutical Dosage Verification"
+        },
+        {
+          "path": "services/orchestrator/perception.py",
+          "line": 990,
+          "text": "\"\"\"Feature 134: counts how many pills have actually been poured into the hand."
+        },
+        {
+          "path": "services/orchestrator/tests/test_blueprint_features.py",
+          "line": 345,
+          "text": "\"\"\"Feature 134.\"\"\""
+        }
+      ]
+    },
+    {
+      "id": 135,
+      "name": "Scans waiting rooms for empty chairs",
+      "sites": [
+        {
+          "path": "services/orchestrator/routing.py",
+          "line": 839,
+          "text": "Feature 135: Scans waiting rooms for empty chairs."
+        },
+        {
+          "path": "services/orchestrator/test_phase1.py",
+          "line": 73,
+          "text": "# Chair seating finder (Feature 135)"
+        }
+      ]
+    }
+  ]
+}
