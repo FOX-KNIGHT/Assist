@@ -17,6 +17,7 @@ Auth: Bearer IPC_SECRET (same secret as the main python_engine uses).
 """
 
 import base64
+import hmac
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -35,7 +36,8 @@ from gallery import Gallery
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-load_dotenv()  # reads ../.env (or face_recognition_service/.env if present)
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+load_dotenv()  # local service/.env override if present
 
 IPC_SECRET = os.environ.get("IPC_SECRET", "")
 if not IPC_SECRET or IPC_SECRET == "default_secret":
@@ -44,7 +46,7 @@ if not IPC_SECRET or IPC_SECRET == "default_secret":
         "Set IPC_SECRET in .env (same value as python_engine)."
     )
 
-GALLERY_PATH = Path(os.environ.get("FACE_GALLERY_PATH", "gallery.json"))
+GALLERY_PATH = Path(os.environ.get("FACE_GALLERY_PATH", str(Path(__file__).resolve().parent / "gallery.json")))
 
 # Joining the FACE-03 diagnostic block; a named constant purely so the
 # multi-line log statement stays readable.
@@ -103,7 +105,7 @@ _bearer = HTTPBearer(auto_error=False)
 def _require_auth(
     creds: HTTPAuthorizationCredentials = Security(_bearer),
 ) -> None:
-    if creds is None or creds.credentials != IPC_SECRET:
+    if creds is None or not hmac.compare_digest(creds.credentials, IPC_SECRET):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing IPC_SECRET bearer token.",
@@ -288,10 +290,8 @@ def approve(pid: str, _: None = Depends(_require_auth)):
 @app.delete("/persons/{pid}")
 def remove_person(pid: str, _: None = Depends(_require_auth)):
     """Remove a person from the gallery entirely."""
-    if pid not in _gallery.people:
+    if not _gallery.remove(pid):
         raise HTTPException(status_code=404, detail=f"Person {pid!r} not found.")
-    del _gallery.people[pid]
-    _gallery._dirty = True
     _gallery.save(GALLERY_PATH)
     return {"ok": True, "pid": pid}
 

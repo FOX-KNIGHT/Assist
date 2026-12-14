@@ -26,7 +26,7 @@ if errorlevel 1 (
 
 :: service.py calls load_dotenv(), which walks up and finds the repo-root .env, so
 :: IPC_SECRET and FACE_GALLERY_PATH resolve without this script exporting anything.
-if not exist "%~dp0..\.env" (
+if not exist "%~dp0..\..\.env" (
     echo [FACE_SVC] [warn] No .env at the repo root. service.py will start with an empty
     echo            IPC_SECRET; requests from the orchestrator will not authenticate.
 )

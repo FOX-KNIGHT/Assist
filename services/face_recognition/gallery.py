@@ -30,6 +30,7 @@ Source: R3Nexe/face_recognition_SIH (adapted for BlindAssistant sidecar)
 """
 
 import json
+import threading
 import time
 import uuid
 import numpy as np
@@ -79,6 +80,7 @@ class Gallery:
         announce_t: float = ANNOUNCE_T,
         enroll_t: float = ENROLL_T,
     ):
+        self._lock = threading.RLock()
         self.people: dict[str, Person] = {}
         self.announce_t = announce_t
         self.enroll_t = enroll_t
@@ -105,33 +107,49 @@ class Gallery:
         vector: a stranger who claims to be a family member is enrolled as
         provisional and the device never asserts their name.
         """
-        embedding = _unit(embedding)          # FACE-03
-        if pid in self.people:
-            p = self.people[pid]
-            p.embeddings.append(embedding.tolist())
-            if len(p.embeddings) > MAX_EMB:
-                p.embeddings.pop(0)
-        else:
-            p = Person(
-                pid=pid,
-                name=name,
-                intro_text=intro_text,
-                approved=approved,
-                embeddings=[embedding.tolist()],
-            )
-            self.people[pid] = p
-        self._dirty = True
+        with self._lock:
+            embedding = _unit(embedding)          # FACE-03
+            if pid in self.people:
+                p = self.people[pid]
+                p.embeddings.append(embedding.tolist())
+                if len(p.embeddings) > MAX_EMB:
+                    p.embeddings.pop(0)
+            else:
+                p = Person(
+                    pid=pid,
+                    name=name,
+                    intro_text=intro_text,
+                    approved=approved,
+                    embeddings=[embedding.tolist()],
+                )
+                self.people[pid] = p
+            self._dirty = True
 
     def approve(self, pid: str) -> bool:
         """Mark a person as caregiver-approved. Returns True if found."""
-        if pid not in self.people:
-            return False
-        self.people[pid].approved = True
-        return True
+        with self._lock:
+            if pid not in self.people:
+                return False
+            self.people[pid].approved = True
+            return True
+
+    def remove(self, pid: str) -> bool:
+        """Remove a person from the gallery safely."""
+        with self._lock:
+            if pid not in self.people:
+                return False
+            del self.people[pid]
+            self._dirty = True
+            return True
 
     def save(self, path: str | Path) -> None:
-        data = {pid: asdict(p) for pid, p in self.people.items()}
-        Path(path).write_text(json.dumps(data, indent=2))
+        with self._lock:
+            data = {pid: asdict(p) for pid, p in self.people.items()}
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex[:6]}.tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(target)
 
     @classmethod
     def load(cls, path: str | Path, **kwargs) -> "Gallery":
@@ -139,7 +157,7 @@ class Gallery:
         p = Path(path)
         if not p.exists():
             return g
-        data = json.loads(p.read_text())
+        data = json.loads(p.read_text(encoding="utf-8"))
         for pid, d in data.items():
             person = Person(**d)
             # FACE-03: repair embeddings written before the producer was fixed.
@@ -181,8 +199,12 @@ class Gallery:
         Keys: state, pid, name, score, threshold, margin, candidates,
               probe_norm.
         """
-        if self._dirty:
-            self._rebuild_matrix()
+        with self._lock:
+            if self._dirty:
+                self._rebuild_matrix()
+            mat = self._mat
+            owners = list(self._owner)
+            people_snapshot = dict(self.people)
 
         # FACE-03: the probe is normalised here too. Both sides of the dot
         # product must be unit length for the result to be a cosine.
@@ -190,26 +212,26 @@ class Gallery:
         probe_norm = float(np.linalg.norm(probe))
         probe = _unit(probe)
 
-        if self._mat is None or len(self._mat) == 0:
+        if mat is None or len(mat) == 0:
             return {
                 "state": "unknown", "pid": None, "name": None, "score": 0.0,
                 "threshold": self.announce_t, "margin": None,
                 "candidates": [], "probe_norm": probe_norm,
             }
 
-        scores = self._mat @ probe
+        scores = mat @ probe
 
         # Best score PER PERSON, not per row: a person with five embeddings
         # would otherwise occupy five of the top slots and hide every rival.
         per_person: dict[str, float] = {}
-        for pid, sc in zip(self._owner, scores):
+        for pid, sc in zip(owners, scores):
             sc = float(sc)
             if sc > per_person.get(pid, -2.0):
                 per_person[pid] = sc
         ranked = sorted(per_person.items(), key=lambda kv: kv[1], reverse=True)
 
         best_pid, best_score = ranked[0]
-        person = self.people[best_pid]
+        person = people_snapshot[best_pid]
 
         # Distance to the RUNNER-UP. Reported, not gated on: with a
         # single-person gallery there is no runner-up, so making it a
@@ -236,7 +258,7 @@ class Gallery:
             "threshold": self.announce_t,
             "margin": margin,
             "candidates": [
-                {"pid": pid, "name": self.people[pid].name, "score": round(sc, 4)}
+                {"pid": pid, "name": people_snapshot[pid].name, "score": round(sc, 4)}
                 for pid, sc in ranked[:5]
             ],
             "probe_norm": round(probe_norm, 4),
@@ -272,16 +294,17 @@ class Gallery:
         state, person, score = self.match(embedding)
         enrolled = False
 
-        now = time.time()
-        if person is not None:
-            person.last_seen = now
-            person.seen_count += 1
-            # High-confidence re-sighting: update template (not exceeding MAX_EMB)
-            if score >= self.enroll_t and len(person.embeddings) < MAX_EMB:
-                person.embeddings.append(_unit(embedding).tolist())   # FACE-03
-                self._dirty = True
-                enrolled = True
-        return state, person, score, enrolled
+        with self._lock:
+            now = time.time()
+            if person is not None:
+                person.last_seen = now
+                person.seen_count += 1
+                # High-confidence re-sighting: update template (not exceeding MAX_EMB)
+                if score >= self.enroll_t and len(person.embeddings) < MAX_EMB:
+                    person.embeddings.append(_unit(embedding).tolist())   # FACE-03
+                    self._dirty = True
+                    enrolled = True
+            return state, person, score, enrolled
 
     # ------------------------------------------------------------------
     # Helpers
@@ -291,14 +314,15 @@ class Gallery:
         return str(uuid.uuid4())[:8]
 
     def all_persons(self) -> list[dict]:
-        return [
-            {
-                "pid": p.pid,
-                "name": p.name,
-                "approved": p.approved,
-                "seen_count": p.seen_count,
-                "last_seen": p.last_seen,
-                "intro_text": p.intro_text,
-            }
-            for p in self.people.values()
-        ]
+        with self._lock:
+            return [
+                {
+                    "pid": p.pid,
+                    "name": p.name,
+                    "approved": p.approved,
+                    "seen_count": p.seen_count,
+                    "last_seen": p.last_seen,
+                    "intro_text": p.intro_text,
+                }
+                for p in self.people.values()
+            ]
