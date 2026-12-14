@@ -34,10 +34,13 @@ DUMMY_JPEG = base64.b64decode(
 async def test_websocket_rejects_missing_token():
     """SEC-04 regression: the stream endpoint must refuse an unauthenticated client."""
     websockets = pytest.importorskip("websockets")
-    with pytest.raises(Exception):
+    try:
         async with websockets.connect("ws://localhost:8000/ws/stream") as ws:
             await ws.send(DUMMY_JPEG)
-            await asyncio.wait_for(ws.recv(), timeout=5.0)
+            with pytest.raises(Exception):
+                await asyncio.wait_for(ws.recv(), timeout=5.0)
+    except ConnectionRefusedError:
+        pytest.fail("No server at ws://localhost:8000. Start the stack before running live tests.")
 
 
 @pytest.mark.asyncio
