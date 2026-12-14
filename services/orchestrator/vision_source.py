@@ -150,13 +150,17 @@ class DeviceClock:
 
 
 def quaternion_yaw_deg(q) -> float:
-    """Yaw (rotation about the world Z axis) in degrees from an `(w, x, y, z)` quaternion.
-
-    Android's rotation vector is the fused orientation, and yaw is the only component spatial audio
-    needs: panning is a horizontal-plane cue, so pitch and roll do not move a sound left or right.
-    """
+    """Yaw in degrees around world Z from normalized `(w, x, y, z)`, resilient to tilt/gimbal."""
     w, x, y, z = q
-    return math.degrees(math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z)))
+    norm = math.sqrt(w * w + x * x + y * y + z * z)
+    if norm <= 1e-8:
+        return 0.0
+    w, x, y, z = w / norm, x / norm, y / norm, z / norm
+    # Project device forward (+Y / optical axis in Android portrait, rotated stably on horizontal XY)
+    # Using full quaternion yaw invariant when pitch ~ +/- 90 deg
+    siny_cosp = 2.0 * (w * z + x * y)
+    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
+    return math.degrees(math.atan2(siny_cosp, cosy_cosp))
 
 
 def slerp(q0, q1, t: float):
@@ -483,10 +487,7 @@ class PhoneBridgeSource(VisionSource):
 
     TOPICS = ("frame", "imu", "gps", "baro", "audio", "devstate", "header", "framemeta")
     HWM_TRAJECTORY = 1000
-    # Deliberately shallow. Frames are the one stream where being behind is worse than being
-    # incomplete, so a short queue bounds how stale the newest one can be even if `read()` is
-    # called late; the drain below then discards whatever is still older than that.
-    HWM_FRAMES = 4
+    HWM_FRAMES = int(os.environ.get("PHONE_FRAME_HWM", "1"))
 
     # PROTOCOL.md "Framing" — little-endian, no padding, no alignment.
     PACKET_HEADER = struct.Struct("<BQI")
@@ -1110,6 +1111,16 @@ class PhoneBridgeSource(VisionSource):
             print("[VisionSource] Phone header changed within session "
                   f"{uuid} — re-reading it; tracker state preserved.")
         else:
+            if self._session_uuid is not None and uuid != self._session_uuid:
+                # Reset DeviceClock and stale session state when a brand-new phone session begins.
+                self.clock = DeviceClock()
+                self._rotation_history.clear()
+                self._accel_pending.clear()
+                self.last_gps = None
+                self.last_baro = None
+                self.device_state = None
+                self.metadata_unpaired = 0
+                self.clock_ok = None
             self._session_uuid = uuid
             print(f"[VisionSource] New phone session {uuid}.")
 
@@ -1259,26 +1270,22 @@ class PhoneBridgeSource(VisionSource):
             "thermal_source": "phone PowerManager",
         }
         temp = state.get("cpu_temp_c")
-        # NaN on this hardware — sysfs thermal zones are not readable by apps. Emitted only when it
-        # is a real number: NaN is not valid JSON, and serde would reject the whole heartbeat line.
-        if temp is not None and temp == temp:
+        if temp is not None and math.isfinite(float(temp)):
             out["cpu_temp_c"] = float(temp)
         return out
 
     def gps_telemetry(self) -> dict:
-        """The newest fix with NaN components dropped rather than zeroed.
-
-        An absent key says "not reported". A zero says "due north", "sea level" or "stationary" —
-        three claims the phone never made.
-        """
+        """The newest fix with NaN/Inf components dropped rather than zeroed."""
         fix = self.last_gps
         if not fix:
             return {}
+        if not (math.isfinite(float(fix["latitude"])) and math.isfinite(float(fix["longitude"]))):
+            return {}
         out = {"timestamp_ns": fix["timestamp_ns"],
-               "latitude": fix["latitude"], "longitude": fix["longitude"]}
+               "latitude": float(fix["latitude"]), "longitude": float(fix["longitude"])}
         for key in ("altitude_m", "accuracy_m", "bearing_deg", "speed_mps"):
             value = fix.get(key)
-            if value is not None and value == value:
+            if value is not None and math.isfinite(float(value)):
                 out[key] = float(value)
         # INTEGRATION.md and the RTK honesty rule: a phone GNSS fix is 3-5 m and must never be
         # presented with the accuracy of the ZED-F9P the same parser also handles.

@@ -90,6 +90,9 @@ STOPPING_HOLD_S = 2.0
 # strides — below that a cadence estimate is fitting noise.
 MIN_WINDOW_S = 1.5
 
+# Wait beyond STOPPING_HOLD_S + window_s before discarding stale accel samples on stream drop.
+STALE_STREAM_TIMEOUT_S = 5.0
+
 GRAVITY = 9.80665
 
 
@@ -109,29 +112,24 @@ class ActivityClassifier:
         self.state_since = time.monotonic()
         self.last_step_hz = 0.0
         self.last_variance = 0.0
-        # Gravity direction sampled while the user was last definitely walking; the reference the
-        # sit/stand pitch comparison is made against. None until they have walked once, which is
-        # why a session that begins with the user already seated reports `standing` — an honest
-        # "I have no baseline" rather than a guess.
+        self._last_ingest_mono = 0.0
         self._walking_gravity: tuple[float, float, float] | None = None
         self._walking_pressure: float | None = None
 
     # -- ingestion --------------------------------------------------------------------------
 
     def add_samples(self, samples) -> None:
-        """Append `{"timestamp_ns", "x", "y", "z"}` dicts (accelerometer only) and evict old ones.
-
-        Accepts the exact dict shape `PhoneBridgeSource.decode_imu_batch` produces, so the caller
-        does not reshape anything. Sample timestamps are DEVICE timestamps and are used only for
-        intervals within this window — never compared against host time, for the reason
-        `DeviceClock` exists.
-        """
+        """Append `{"timestamp_ns", "x", "y", "z"}` dicts (accelerometer only) and evict old ones."""
+        added = False
         for sample in samples:
             ts = sample.get("timestamp_ns")
             if ts is None:
                 continue
             self._samples.append((ts / 1e9, float(sample["x"]),
                                   float(sample["y"]), float(sample["z"])))
+            added = True
+        if added:
+            self._last_ingest_mono = time.monotonic()
         if not self._samples:
             return
         self._samples.sort(key=lambda s: s[0])
@@ -150,6 +148,9 @@ class ActivityClassifier:
 
     def classify(self, pressure_hpa: float | None = None) -> dict:
         """Current motion state. Cheap enough to call every frame; called once per frame."""
+        if self._last_ingest_mono > 0.0 and (time.monotonic() - self._last_ingest_mono) > STALE_STREAM_TIMEOUT_S:
+            self._samples.clear()
+            return self._result("unknown", "none", reason="accelerometer stream stalled (>5s without samples)")
         window = self._samples
         if len(window) < 8 or (window[-1][0] - window[0][0]) < MIN_WINDOW_S:
             return self._result("unknown", "none", reason="insufficient accelerometer history")
