@@ -111,11 +111,15 @@ class TelemetryClient {
   final _fixes = StreamController<Fix>.broadcast();
   final _alerts = StreamController<Alert>.broadcast();
   final _vitals = StreamController<Map<String, dynamic>>.broadcast();
+  final _spatial = StreamController<Map<String, dynamic>>.broadcast();
 
   Stream<LinkState> get state => _state.stream;
   Stream<Fix> get fixes => _fixes.stream;
   Stream<Alert> get alerts => _alerts.stream;
   Stream<Map<String, dynamic>> get vitals => _vitals.stream;
+  /// Emits `{'spatial': ...}` ONLY when the incoming telemetry frame actually carried a
+  /// `spatial` block, so 0.5 Hz heartbeats never re-stamp a frozen obstacle scene as LIVE.
+  Stream<Map<String, dynamic>> get spatialFrames => _spatial.stream;
 
   Fix? latest;
   final List<Fix> trail = [];
@@ -178,9 +182,14 @@ class TelemetryClient {
   /// as long as the engine was logging — which it does constantly — even if position updates had
   /// stopped completely. The caregiver would be watching a frozen dot labelled "Connected".
   DateTime? lastTelemetryAt;
+  /// Timestamp of the last real `spatial` object frame (independent of heartbeats).
+  DateTime? lastSpatialAt;
 
   Duration? get fixAge =>
       movedAt == null ? null : DateTime.now().difference(movedAt!);
+
+  Duration? get spatialAge =>
+      lastSpatialAt == null ? null : DateTime.now().difference(lastSpatialAt!);
 
   Uri get _uri {
     final h = host.trim().replaceAll(RegExp(r'^https?://'), '');
@@ -192,25 +201,23 @@ class TelemetryClient {
 
   void connect() {
     if (_closed) return;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _sub?.cancel();
+    _sub = null;
+    _channel?.sink.close();
+    _channel = null;
     _state.add(LinkState.connecting);
     try {
       final ch = WebSocketChannel.connect(_uri);
       _channel = ch;
       _sub = ch.stream.listen(
         _onMessage,
-        onError: (_) => _onDisconnect(),
-        onDone: _onDisconnect,
+        onError: (_) => _onDisconnect(ch),
+        onDone: () => _onDisconnect(ch),
         cancelOnError: false,
       );
-      _retries = 0;
-      // ADMIN-04: do NOT declare LIVE here.
-      //
-      // This used to publish `live` the moment the socket opened, so the app announced a healthy
-      // link before a single byte had arrived — and kept announcing it against a backend that
-      // accepted the connection and then sent nothing. LIVE now means "telemetry has actually
-      // been received", and is published from the telemetry branch of _onMessage. Until then the
-      // honest state is the one we are really in: connecting.
-      _state.add(LinkState.connecting);
+      // Wait for the first valid message in _onMessage before resetting _retries or declaring LIVE.
     } catch (_) {
       _scheduleRetry();
     }
@@ -226,6 +233,7 @@ class TelemetryClient {
 
   void _onMessage(dynamic raw) {
     lastMessageAt = DateTime.now();
+    _retries = 0;
     // The socket also carries binary video frames (VIDEO-06). Only text is JSON.
     if (raw is! String) return;
 
@@ -264,6 +272,14 @@ class TelemetryClient {
           _fieldAt[entry.key] = now;
         }
         _vitals.add(Map<String, dynamic>.of(_merged));
+        // Publish live link BEFORE checking whether this packet carries GNSS coordinates, so
+        // `LinkState.live when noPosition` works honestly when telemetry arrives without a fix.
+        _state.add(LinkState.live);
+        final spatialRaw = data['spatial'];
+        if (spatialRaw is Map<String, dynamic>) {
+          lastSpatialAt = now;
+          _spatial.add({'spatial': Map<String, dynamic>.of(spatialRaw)});
+        }
         final fix = Fix.fromTelemetry(data);
         if (fix == null) return;
         if (!fix.samePlaceAs(latest) || movedAt == null) {
@@ -272,7 +288,6 @@ class TelemetryClient {
           if (trail.length > _maxTrail) trail.removeAt(0);
         }
         latest = fix;
-        _state.add(LinkState.live);
         _fixes.add(fix);
       case 'governance_alert':
         _alerts.add(Alert(
@@ -288,11 +303,12 @@ class TelemetryClient {
     }
   }
 
-  void _onDisconnect() {
+  void _onDisconnect([WebSocketChannel? source]) {
     if (_closed) return;
+    if (source != null && !identical(source, _channel)) return;
     // 1008 is the engine rejecting the key. Retrying with the same bad key loops forever, so
     // surface it as a distinct state the UI can send back to the settings screen.
-    final code = _channel?.closeCode;
+    final code = (source ?? _channel)?.closeCode;
     if (code == 1008) {
       _state.add(LinkState.rejected);
       return;
@@ -360,5 +376,6 @@ class TelemetryClient {
     await _fixes.close();
     await _alerts.close();
     await _vitals.close();
+    await _spatial.close();
   }
 }

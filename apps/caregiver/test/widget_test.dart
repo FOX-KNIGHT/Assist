@@ -8,7 +8,9 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:guardian_admin/guidance.dart';
 import 'package:guardian_admin/main.dart';
+import 'package:guardian_admin/telemetry.dart';
 
 Future<void> _pump(WidgetTester tester, Widget child) async {
   await tester.pumpWidget(MaterialApp(
@@ -102,6 +104,53 @@ void main() {
       await tester.pumpAndSettle();
       expect(submitted, isFalse);
       expect(find.textContaining('required'), findsOneWidget);
+    });
+  });
+
+  group('GuidanceBar read-only safety', () {
+    testWidgets('defaults to read-only while STOP stays active even during steering inflight',
+        (tester) async {
+      final sent = <GuidanceType>[];
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: GuidanceBar(
+              sendingSteering: true,
+              sendingStop: false,
+              unlocked: false,
+              last: null,
+              onToggleLock: () {},
+              onSend: sent.add,
+            ),
+          ),
+        ),
+      ));
+      expect(find.text('READ-ONLY · UNLOCK'), findsOneWidget);
+      expect(find.text('LEFT'), findsNothing);
+      await tester.tap(find.text('STOP'));
+      expect(sent, [GuidanceType.stop]);
+    });
+
+    testWidgets('OfflineMapPainter renders without network or exception', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 300,
+            height: 300,
+            child: CustomPaint(
+              painter: OfflineMapPainter(
+                fix: Fix(lat: 28.6139, lon: 77.2090, accuracyM: 6.0),
+                trail: [
+                  Fix(lat: 28.6138, lon: 77.2089),
+                  Fix(lat: 28.6139, lon: 77.2090),
+                ],
+                stale: false,
+              ),
+            ),
+          ),
+        ),
+      ));
+      expect(tester.takeException(), isNull);
     });
   });
 }

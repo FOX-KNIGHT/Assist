@@ -6,6 +6,8 @@
 /// does constantly — even with position updates completely stopped.
 library;
 
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guardian_admin/telemetry.dart';
 
@@ -60,6 +62,36 @@ void main() {
       // The engine rebroadcasts the last known fix every ~2 s whether or not the phone
       // produced a new one.
       expect(c.fixAge, isNull);
+    });
+
+    test('telemetry without gps transitions link state to live', () async {
+      final c = _client();
+      final states = <LinkState>[];
+      c.state.listen(states.add);
+      c.debugHandleMessage(jsonEncode({
+        'type': 'telemetry',
+        'data': {'motion_state': 'stationary', 'fps': 12.0},
+      }));
+      await Future<void>.delayed(Duration.zero);
+      expect(states, contains(LinkState.live));
+      expect(c.connectedWithoutPosition, isTrue);
+    });
+
+    test('spatialFrames only emits when spatial arrives, never on bare heartbeats', () async {
+      final c = _client();
+      final scenes = <Map<String, dynamic>>[];
+      c.spatialFrames.listen(scenes.add);
+      c.debugHandleMessage(jsonEncode({
+        'type': 'telemetry',
+        'data': {'spatial': {'schema': 1, 'objects': []}},
+      }));
+      c.debugHandleMessage(jsonEncode({
+        'type': 'telemetry',
+        'data': {'thermal': 42.0, 'fps': 0.0},
+      }));
+      await Future<void>.delayed(Duration.zero);
+      expect(scenes, hasLength(1));
+      expect(c.lastSpatialAt, isNotNull);
     });
   });
 }

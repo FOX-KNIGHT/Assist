@@ -10,11 +10,6 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  # Map rendering. flutter_map is the Leaflet-equivalent for Flutter and works on both Android
-  # and web from the same code, which is the whole reason this app is Flutter rather than two
-  # separate builds.
-  flutter_map: ^7.0.2
-  latlong2: ^0.9.1
   # The panel consumes the orchestrator's existing /ws/telemetry socket. web_socket_channel has
   # both a dart:io and a dart:html implementation, so the same call site compiles for each target.
   web_socket_channel: ^3.0.1
