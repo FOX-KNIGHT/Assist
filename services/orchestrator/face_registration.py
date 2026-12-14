@@ -116,9 +116,20 @@ _NAME_LEAD_INS = (
     "call them", "call him", "call her", "it is", "it's", "this is", "that is",
 )
 
-# Words that are never a person's name, so a stray "yes" or "okay" following the name question is
-# not enrolled as somebody called Yes.
-_NOT_NAMES = _AFFIRMATIVE | _NEGATIVE | {"person", "someone", "somebody", "register", "them"}
+# Words that are never a person's name, so a stray "yes", "wait", or command following the name
+# question is not enrolled as somebody called Wait / Help / Unknown.
+_NOT_NAMES = (
+    _AFFIRMATIVE
+    | _NEGATIVE
+    | {
+        "person", "someone", "somebody", "register", "them",
+        "wait", "hold", "help", "nobody", "none", "nothing",
+        "unknown", "stranger", "anyone", "repeat", "exit", "quit",
+        "pause", "resume", "mute", "louder", "quieter", "slower",
+        "faster", "status", "privacy", "what", "who", "where", "why",
+        "um", "uh", "err", "hmm",
+    }
+)
 
 IDLE = "idle"
 AWAITING_CONFIRM = "awaiting_confirm"
