@@ -22,6 +22,7 @@ They also strip inline comments rather than merely surviving them, because `KEY=
 what everyone writes and silently treating the comment as part of the value is its own trap.
 """
 
+import math
 import os
 
 
@@ -34,11 +35,22 @@ def _raw(name: str) -> "str | None":
     value = os.environ.get(name)
     if value is None:
         return None
-    # Everything from the first '#' is a comment. Values that legitimately contain '#' are not a
-    # thing among these tunables, and the alternative — requiring quotes — is the trap this exists
-    # to remove.
-    value = value.split("#", 1)[0].strip().strip('"').strip("'").strip()
-    return value or None
+    s = value.strip()
+    if not s:
+        return None
+    # Strip inline '#' comments only outside matching quotes so passwords/URLs with '#' survive.
+    if s[0] in ('"', "'"):
+        q = s[0]
+        end = s.find(q, 1)
+        if end != -1:
+            inner = s[1:end].strip()
+            return inner or None
+        s = s[1:].strip()
+    else:
+        s = s.split("#", 1)[0].strip()
+        if len(s) >= 2 and s[0] == s[-1] and s[0] in ('"', "'"):
+            s = s[1:-1].strip()
+    return s or None
 
 
 def env_float(name: str, default: float) -> float:
@@ -46,9 +58,12 @@ def env_float(name: str, default: float) -> float:
     if raw is None:
         return float(default)
     try:
-        return float(raw)
+        parsed = float(raw)
+        if not math.isfinite(parsed):
+            raise ValueError("non-finite float")
+        return parsed
     except ValueError:
-        print(f"[CONFIG] {name}={os.environ.get(name)!r} is not a number. "
+        print(f"[CONFIG] {name}={os.environ.get(name)!r} is not a finite number. "
               f"Using {default}.", flush=True)
         return float(default)
 
@@ -62,8 +77,11 @@ def env_int(name: str, default: int) -> int:
     except ValueError:
         # Accept "2.0" for an int setting rather than dying on it: it is obviously intended.
         try:
-            return int(float(raw))
-        except ValueError:
+            f = float(raw)
+            if not math.isfinite(f):
+                raise ValueError("non-finite int")
+            return int(f)
+        except (ValueError, OverflowError):
             print(f"[CONFIG] {name}={os.environ.get(name)!r} is not an integer. "
                   f"Using {default}.", flush=True)
             return int(default)

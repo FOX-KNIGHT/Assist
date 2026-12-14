@@ -42,32 +42,27 @@ pyttsx3==2.90
 
 # --- Memory / routing ---
 chromadb==0.5.5
+opentelemetry-proto<1.28.0
+protobuf>=4.25.3,<5.0
 networkx==3.3
+
+# --- Audio playback / mic (cross-platform PortAudio via sounddevice, no C compiler needed) ---
+sounddevice>=0.4.6
+
+# --- Hardware bridges ---
+pyserial>=3.5
+smbus2>=0.4.3
 
 # --- SOS dispatch ---
 twilio>=9.0.0
 
-# --- Testing ---
+# --- Testing & ONNX model inspection ---
 pytest==8.3.2
 pytest-asyncio==0.23.8
+onnx>=1.16.0
 
-# =============================================================================
-# OPTIONAL — see requirements-optional.txt
-#
-# Deliberately NOT listed here. Each has a guarded import and a documented degradation:
-#   torch, transformers        -> Feature 62 falls back to keyword matching
-#   sentence-transformers      -> RAG falls back to lexical hashing (GAP-7), and says so
-#   llama-cpp-python           -> Features 125/132 return "[OFFLINE — VLM model not loaded]"
-#   langchain*                 -> narrative/CoT features disabled, A* routing unaffected
-#   pytesseract                -> OCR paths return "[OCR UNAVAILABLE]"
-#   pyaudio                    -> live mic ingestion skipped (HAS_PYAUDIO guard in main.py)
-#   ultralytics                -> only download_models.py needs it
-# =============================================================================
-
-# GPU detector (VISION_BACKEND=gpu, python_engine/gpu_detector.py). Optional: the C++ core is the
-# default backend and needs none of this. Versions are pinned to a combination verified on an
-# RTX 3050 -- onnxruntime-gpu 1.29 links CUDA 13 DLLs the nvidia-*-cu12 wheels do not provide, and
-# cuDNN 9.25 fails ORT 1.22's frontend with CUDNN_BACKEND_API_FAILED. ORT falls back to CPU
-# SILENTLY on either mismatch, so gpu_detector proves the GPU with a probe inference at startup
-# rather than trusting get_providers().
-onnxruntime
+# --- Vision ONNX Runtime ---
+# Windows+CUDA systems should install requirements-cuda.txt (onnxruntime-gpu + cu12 wheels)
+# INSTEAD of bare CPU onnxruntime so the CPU wheel does not clobber GPU execution.
+# Non-Windows ARM64/macOS uses standard onnxruntime (CoreML + CPU EP).
+onnxruntime>=1.19.0,<1.25; sys_platform != "win32" or platform_machine != "AMD64"
