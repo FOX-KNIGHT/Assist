@@ -68,22 +68,22 @@ function calculate_optimal_path(user_pos::Tuple{Float64, Float64},
     # Calculate resultant steering vector
     steering_mag = sqrt(total_force_x^2 + total_force_y^2)
     
-    if steering_mag < 100.0
+    # Guard against symmetric front-cancellation right ahead in walking corridor
+    blocking_front = any(p -> (p[2] > 0.0 && p[2] < 2.2 && abs(p[1]) < 0.70), pedestrians)
+    if total_force_y < -1000.0
+        instruction = "Stop. Dense crowd ahead."
+    elseif blocking_front
+        left_count = count(p -> (p[2] > 0.0 && p[2] < 3.0 && p[1] < 0.0), pedestrians)
+        right_count = count(p -> (p[2] > 0.0 && p[2] < 3.0 && p[1] > 0.0), pedestrians)
+        instruction = left_count <= right_count ? "Step left to pass crowd gap." : "Step right to pass crowd gap."
+    elseif steering_mag < 100.0
         return (total_force_x, total_force_y, "Path clear. Continue straight.")
-    end
-    
-    # Generate verbal steering instruction based on force vector
-    instruction = ""
-    if total_force_x > 500.0
+    elseif total_force_x > 500.0
         instruction = "Step right to pass crowd gap."
     elseif total_force_x < -500.0
         instruction = "Step left to pass crowd gap."
     else
         instruction = "Maintain course."
-    end
-    
-    if total_force_y < -1000.0
-        instruction = "Stop. Dense crowd ahead."
     end
     
     return (total_force_x, total_force_y, instruction)
