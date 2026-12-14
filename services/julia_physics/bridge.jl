@@ -356,9 +356,10 @@ function start_bridge()
                 dist = Float64(get(data, "distance", 100.0))
                 
                 lethality = calculate_semantic_lethality(mass, vel, 0.95)
-                ttc = calculate_ttc(dist, vel)
-                is_threat = is_critical_threat(ttc)
-                
+                calced_ttc = calculate_ttc(dist, vel)
+                is_threat = is_critical_threat(calced_ttc)
+                ttc = isfinite(calced_ttc) ? calced_ttc : 99.9
+
                 response = Dict(
                     "lethality_index" => lethality,
                     "ttc_seconds" => ttc,
