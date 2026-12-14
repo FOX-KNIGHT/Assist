@@ -22,11 +22,11 @@ import re
 
 # Anchored to this file, not the working directory — the same rule the rest of the repo follows
 # (see BUG-12 in rag.py and GetModelsDir() in the C++ core).
-ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-SOURCE_EXTENSIONS = (".py", ".jl", ".rs", ".cpp", ".h", ".ts", ".tsx")
-SKIP_DIRS = {".git", "venv", ".venv", "build", "node_modules", "__pycache__", "dist",
-             "chroma_db", "opencv", "target"}
+SOURCE_EXTENSIONS = (".py", ".jl", ".rs", ".cpp", ".h", ".ts", ".tsx", ".dart", ".kt")
+SKIP_DIRS = {".git", ".dart_tool", "venv", ".venv", "build", "node_modules", "__pycache__",
+             "dist", "chroma_db", "opencv", "target", "models", "logs"}
 
 FEATURE_RE = re.compile(r"Feature\s*[:\s]*(\d+)", re.IGNORECASE)
 NAME_RE = re.compile(r"Feature\s*\d+\s*[:-]?\s*(.*)", re.IGNORECASE)

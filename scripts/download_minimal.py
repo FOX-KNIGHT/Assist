@@ -21,8 +21,8 @@ def download_file(url: str, dest: str) -> None:
     print(f"  [OK] Downloaded: {os.path.basename(dest)}")
 
 def main():
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    sys.path.insert(0, os.path.join(base_dir, "python_engine"))
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(base_dir, "services", "orchestrator"))
     from model_paths import MODELS_DIR, YOLO_ONNX, DEPTH_MODEL
     models_dir = MODELS_DIR
 

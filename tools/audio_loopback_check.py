@@ -75,20 +75,20 @@ def build_wav(seconds: float = 1.2, sample_rate: int = 16000) -> bytes:
 
 
 def send_clip(host: str, port: int, payload: bytes, fmt: int = FORMAT_WAV,
-              timeout: float = 3.0) -> tuple[bool, str]:
-    """One clip, in the exact framing the phone parses. Returns (ok, detail)."""
-    header = struct.pack(">BI", fmt, len(payload))
+              timeout: float = 3.0, shared_secret: str | None = None) -> tuple[bool, str]:
+    """One clip, in the exact framing the phone parses (supports optional wireless auth). Returns (ok, detail)."""
+    sys.path.insert(0, os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "python_engine"))
     try:
-        with socket.create_connection((host, port), timeout=timeout) as sock:
-            sock.settimeout(timeout)
-            sock.sendall(header + payload)
-            # A short pause before closing: closing immediately after sendall can reset the
-            # connection before the phone has read the body out of its receive buffer, which
-            # presents as an intermittent "sometimes there is no sound" that is very hard to
-            # attribute correctly.
-            time.sleep(0.25)
-        return True, f"sent {len(payload)} bytes"
-    except OSError as e:
+        from phone_audio_client import PhoneAudioClient
+        client = PhoneAudioClient(host=host, port=port, shared_secret=shared_secret)
+        ok = client.send_clip(payload, fmt=fmt)
+        err = client.last_error
+        client.close()
+        if ok:
+            return True, f"sent {len(payload)} bytes"
+        return False, err or "send failed"
+    except Exception as e:
         return False, f"{type(e).__name__}: {e}"
 
 
@@ -179,6 +179,7 @@ def main() -> int:
                         help="Run against an in-process loopback server instead of the phone. "
                              "Verifies this tool and the wire format without a device.")
     parser.add_argument("--api-base", default=os.environ.get("API_BASE", "http://127.0.0.1:8000"))
+    parser.add_argument("--secret", default=os.environ.get("PHONE_BRIDGE_SECRET"))
     parser.add_argument("--skip-orchestrator", action="store_true")
     args = parser.parse_args()
 
@@ -223,9 +224,9 @@ def main() -> int:
     # weaker check here.
     try:
         sys.path.insert(0, os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "python_engine"))
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "services", "orchestrator"))
         from phone_audio_client import PhoneAudioClient
-        _probe_client = PhoneAudioClient(host=args.host, port=args.port)
+        _probe_client = PhoneAudioClient(host=args.host, port=args.port, shared_secret=args.secret)
         _held = _probe_client.probe()
         _why = _probe_client.last_error
         _probe_client.close()
@@ -250,7 +251,7 @@ def main() -> int:
         return 1
 
     # 2 and 3. Does a real clip survive the trip?
-    ok, detail = send_clip(args.host, args.port, clip)
+    ok, detail = send_clip(args.host, args.port, clip, shared_secret=args.secret)
     if ok:
         print(f"[ ok ] delivery       {detail}")
         print()

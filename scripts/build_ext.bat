@@ -21,9 +21,10 @@ REM GetModelsDir() in C++ -- rather than the caller's working directory. Set any
 REM three variables yourself to override.
 REM ============================================================================
 
-if not defined BLIND_ASSISTANT_SOURCE_DIR set "BLIND_ASSISTANT_SOURCE_DIR=%~dp0BlindAssistant"
-if not defined OPENCV_INCLUDE_DIR set "OPENCV_INCLUDE_DIR=%~dp0opencv\build\include"
-if not defined OPENCV_LIB_DIR set "OPENCV_LIB_DIR=%~dp0opencv\build\x64\vc16\lib"
+set "REPO_ROOT=%~dp0.."
+if not defined BLIND_ASSISTANT_SOURCE_DIR set "BLIND_ASSISTANT_SOURCE_DIR=%REPO_ROOT%\native\vision_core"
+if not defined OPENCV_INCLUDE_DIR set "OPENCV_INCLUDE_DIR=%REPO_ROOT%\native\opencv\build\include"
+if not defined OPENCV_LIB_DIR set "OPENCV_LIB_DIR=%REPO_ROOT%\native\opencv\build\x64\vc16\lib"
 
 echo   source : %BLIND_ASSISTANT_SOURCE_DIR%
 echo   include: %OPENCV_INCLUDE_DIR%
@@ -66,14 +67,14 @@ REM that imports nowhere.
 set "PY_CMD=uv run python"
 where uv >nul 2>&1
 if errorlevel 1 (
-    if exist "%~dp0python_engine\.venv\Scripts\python.exe" (
-        set "PY_CMD=%~dp0python_engine\.venv\Scripts\python.exe"
+    if exist "%REPO_ROOT%\services\orchestrator\.venv\Scripts\python.exe" (
+        set "PY_CMD=%REPO_ROOT%\services\orchestrator\.venv\Scripts\python.exe"
     ) else (
         set "PY_CMD=python"
     )
 )
 
-pushd "%~dp0python_engine"
+pushd "%REPO_ROOT%\services\orchestrator"
 
 REM BUILD-02. This checked for pybind11 but not setuptools, and `uv`-created venvs do NOT
 REM ship setuptools (pip-created ones do, which is why this went unnoticed). The build then

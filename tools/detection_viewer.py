@@ -46,7 +46,7 @@ import time
 
 # The engine and the source both live in python_engine/.
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ENGINE = os.path.join(os.path.dirname(_HERE), "python_engine")
+_ENGINE = os.path.join(os.path.dirname(_HERE), "services", "orchestrator")
 if _ENGINE not in sys.path:
     sys.path.insert(0, _ENGINE)
 

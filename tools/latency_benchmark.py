@@ -42,7 +42,7 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENGINE = os.path.join(os.path.dirname(HERE), "python_engine")
+ENGINE = os.path.join(os.path.dirname(HERE), "services", "orchestrator")
 sys.path.insert(0, ENGINE)
 
 DEFAULT_FRAME = os.path.join(HERE, "_bench_frame.jpg")

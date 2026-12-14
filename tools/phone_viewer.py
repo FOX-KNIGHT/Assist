@@ -33,7 +33,7 @@ import sys
 import threading
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python_engine"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "services", "orchestrator"))
 
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402

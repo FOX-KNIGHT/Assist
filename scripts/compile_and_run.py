@@ -3,14 +3,14 @@ import subprocess
 import time
 import sys
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def print_header(title):
     print(f"\n{'='*50}\n {title}\n{'='*50}")
 
 def build_cpp():
-    print_header("Step 1: Compiling C++ Vision Module (blind_vision.pyd)")
-    python_engine_dir = os.path.join(BASE_DIR, "python_engine")
+    print_header("Step 1: Compiling C++ Vision Module (blind_vision)")
+    python_engine_dir = os.path.join(BASE_DIR, "services", "orchestrator")
     
     # Check if pybind11 is installed
     try:
@@ -30,10 +30,9 @@ def boot_services():
     print_header("Step 2: Booting Microservices")
     
     services = [
-        {"name": "Rust Watchdog", "cmd": ["cargo", "run"], "cwd": os.path.join(BASE_DIR, "rust_governance")},
-        {"name": "Julia Physics", "cmd": ["julia", "bridge.jl"], "cwd": os.path.join(BASE_DIR, "julia_engine")},
-        {"name": "Python Core", "cmd": ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"], "cwd": os.path.join(BASE_DIR, "python_engine")},
-        {"name": "React UI", "cmd": ["npm", "run", "dev"], "cwd": os.path.join(BASE_DIR, "ui_dashboard")}
+        {"name": "Rust Watchdog", "cmd": ["cargo", "run"], "cwd": os.path.join(BASE_DIR, "native", "safety_governance")},
+        {"name": "Python Core", "cmd": ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"], "cwd": os.path.join(BASE_DIR, "services", "orchestrator")},
+        {"name": "React Console", "cmd": ["npm", "run", "dev"], "cwd": os.path.join(BASE_DIR, "apps", "console")},
     ]
 
     processes = []

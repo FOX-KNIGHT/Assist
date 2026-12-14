@@ -76,9 +76,9 @@ def find_bridge_repo() -> str | None:
     override = os.environ.get("PHONE_BRIDGE_REPO")
     if override and os.path.isfile(os.path.join(override, "receiver.py")):
         return override
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # Brand_New_Day/
-    for name in ("blind app", "blind_app", "blind_sensor_bridge"):
-        path = os.path.join(os.path.dirname(here), name)
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for rel in (os.path.join("apps", "sensor_bridge"), "blind app", "blind_app", "blind_sensor_bridge"):
+        path = os.path.join(repo_root, rel)
         if os.path.isfile(os.path.join(path, "receiver.py")):
             return path
     return None
@@ -202,7 +202,7 @@ def main(argv=None) -> int:
     print("-" * 74)
 
     engine = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                          "python_engine")
+                          "services", "orchestrator")
     bridge = os.path.join("bridges", "phone_bridge_process.py")
     print(" NEXT")
     print(f"   cd \"{engine}\"")
