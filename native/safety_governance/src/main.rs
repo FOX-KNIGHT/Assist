@@ -52,9 +52,15 @@ fn emergency_contact_number() -> String {
 /// shares the same 3-retry-then-local-UDP-fallback path Guardian Angel already had, so both
 /// triggers fail the same (loud, recoverable) way instead of drifting apart.
 async fn dispatch_sos_webhook(alert_type: &'static str, sms_body: String, fallback_json: serde_json::Value) {
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
     let account_sid = std::env::var("TWILIO_ACCOUNT_SID").unwrap_or_default();
     let auth_token = std::env::var("TWILIO_AUTH_TOKEN").unwrap_or_default();
+    let dashboard_api_key = std::env::var("DASHBOARD_API_KEY").unwrap_or_default();
+    let webhook_url = std::env::var("RUST_SOS_WEBHOOK_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:8000/api/emergency_dispatch".to_string());
 
     let mut retries = 3;
     let mut success = false;
@@ -72,21 +78,32 @@ async fn dispatch_sos_webhook(alert_type: &'static str, sms_body: String, fallba
                 .send()
                 .await
         } else {
-            client.post("http://127.0.0.1:8000/api/emergency_dispatch")
-                .json(&fallback_json)
-                .send()
-                .await
+            let mut req = client.post(&webhook_url).json(&fallback_json);
+            if !dashboard_api_key.is_empty() {
+                req = req.bearer_auth(&dashboard_api_key);
+            }
+            req.send().await
         };
 
         match res {
-            Ok(_) => {
-                println!("[Rust-SOS] {} webhook dispatched successfully.", alert_type);
+            Ok(resp) if resp.status().is_success() => {
+                println!("[Rust-SOS] {} webhook dispatched successfully (HTTP {}).", alert_type, resp.status());
                 success = true;
+            }
+            Ok(resp) => {
+                let code = resp.status();
+                println!("[Rust-SOS] {} webhook rejected with HTTP {}. Retries left: {}", alert_type, code, retries - 1);
+                retries -= 1;
+                if retries > 0 {
+                    tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+                }
             }
             Err(e) => {
                 println!("[Rust-SOS] {} webhook dispatch failed: {}. Retries left: {}", alert_type, e, retries - 1);
                 retries -= 1;
-                tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+                if retries > 0 {
+                    tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+                }
             }
         }
     }
@@ -108,6 +125,7 @@ async fn dispatch_sos_webhook(alert_type: &'static str, sms_body: String, fallba
 pub struct TelemetryState {
     pub battery: f32,
     pub thermal: f32,
+    pub thermal_status: u8,
     pub confidence: f32,
     pub variance: f32,
     pub ambient_light: f32,
@@ -216,43 +234,56 @@ async fn heartbeat_monitor(xai_buffer: Arc<Mutex<XAIBuffer>>, state: Arc<Mutex<T
                                         if let Ok(json) = serde_json::from_str::<serde_json::Value>(msg_str) {
                                             let mut action_response = "ACTION: OK\n".to_string();
                                             
-                                            let privacy_mode = json.get("privacy_mode").and_then(|v| v.as_bool()).unwrap_or(false);
+                                            let privacy_mode = match json.get("privacy_mode") {
+                                                Some(serde_json::Value::Bool(b)) => *b,
+                                                _ => false,
+                                            };
 
-                                            // Deep-scan fix: every field here used to be parsed as
-                                            // `unwrap_or(<hardcoded literal>)` and then unconditionally
-                                            // written into shared state on every message. Python's own
-                                            // comment two files over ("S3: only assert a battery level
-                                            // when one actually exists... instead of us fabricating a
-                                            // charge level") documents the intent that omitting a key
-                                            // should leave Rust's last known value alone — but the Rust
-                                            // side didn't actually do that: an omitted key still forced
-                                            // state back to the constructor constant every time. That was
-                                            // invisible for battery only because 87.0 happens to equal
-                                            // its own initial default. It was not invisible for
-                                            // `variance`, which the Python heartbeat never sends at all:
-                                            // state was reset to 0.05 every 2s forever, which — chained
-                                            // into energy::manage_yolo_sleep_state's variance-of-last-5-
-                                            // readings check — made the system permanently believe the
-                                            // user was sitting still. Falling back to the previous state
-                                            // value (read here, not a literal) fixes both: an omitted
-                                            // field now holds its last real value, and a field that is
-                                            // genuinely never sent settles on whatever was last true
-                                            // rather than an invented constant.
-                                            // `variance`/`ambient_light` are read back only by the main poll loop via shared
-                                            // state (not needed further in this per-connection scope), so only confidence/
-                                            // thermal/battery are bound here for the decision logic just below.
-                                            let (confidence, thermal, battery, _variance) = {
+                                            let (confidence, thermal, thermal_status, battery, _variance) = {
                                                 let mut s = state.lock().await;
-                                                if let Some(v) = json.get("ai_confidence").and_then(|v| v.as_f64()) { s.confidence = v as f32; }
-                                                if let Some(v) = json.get("thermal").and_then(|v| v.as_f64()) { s.thermal = v as f32; }
-                                                if let Some(v) = json.get("battery").and_then(|v| v.as_f64()) { s.battery = v as f32; }
-                                                if let Some(v) = json.get("variance").and_then(|v| v.as_f64()) { s.variance = v as f32; s.has_variance = true; }
-                                                if let Some(v) = json.get("ambient_light").and_then(|v| v.as_f64()) { s.ambient_light = v as f32; }
-                                                // MOTION-01: same per-field-optional rule as every
-                                                // numeric field above — an absent key holds the last
-                                                // known value rather than resetting to a literal.
-                                                if let Some(v) = json.get("motion_state").and_then(|v| v.as_str()) { s.motion_state = v.to_string(); }
-                                                (s.confidence as f64, s.thermal as f64, s.battery as f64, s.variance as f64)
+                                                if let Some(v) = json.get("ai_confidence")
+                                                    .or_else(|| json.get("confidence_score"))
+                                                    .and_then(|v| v.as_f64())
+                                                    .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                                                {
+                                                    s.confidence = v as f32;
+                                                }
+                                                if let Some(v) = json.get("thermal")
+                                                    .or_else(|| json.get("cpu_temp_c"))
+                                                    .and_then(|v| v.as_f64())
+                                                    .filter(|v| v.is_finite() && (-20.0..=150.0).contains(v))
+                                                {
+                                                    s.thermal = v as f32;
+                                                }
+                                                if let Some(v) = json.get("thermal_status")
+                                                    .and_then(|v| v.as_u64())
+                                                    .filter(|v| *v <= 6)
+                                                {
+                                                    s.thermal_status = v as u8;
+                                                }
+                                                if let Some(v) = json.get("battery")
+                                                    .and_then(|v| v.as_f64())
+                                                    .filter(|v| v.is_finite() && (0.0..=100.0).contains(v))
+                                                {
+                                                    s.battery = v as f32;
+                                                }
+                                                if let Some(v) = json.get("variance")
+                                                    .and_then(|v| v.as_f64())
+                                                    .filter(|v| v.is_finite() && *v >= 0.0)
+                                                {
+                                                    s.variance = v as f32;
+                                                    s.has_variance = true;
+                                                }
+                                                if let Some(v) = json.get("ambient_light")
+                                                    .and_then(|v| v.as_f64())
+                                                    .filter(|v| v.is_finite() && *v >= 0.0)
+                                                {
+                                                    s.ambient_light = v as f32;
+                                                }
+                                                if let Some(v) = json.get("motion_state").and_then(|v| v.as_str()) {
+                                                    s.motion_state = v.to_string();
+                                                }
+                                                (s.confidence as f64, s.thermal as f64, s.thermal_status, s.battery as f64, s.variance as f64)
                                             };
                                             
                                             // GAP-3 fix: Wire sanity::vet_yolo_inference.
@@ -286,22 +317,16 @@ async fn heartbeat_monitor(xai_buffer: Arc<Mutex<XAIBuffer>>, state: Arc<Mutex<T
                                             } else if confidence < 0.30 {
                                                 println!("[Rust-SOS] Confidence critical ({}). Sending SOS_DISPATCH", confidence);
                                                 action_response = "ACTION: SOS_DISPATCH\n".to_string();
-                                            } else if thermal > 85.0 {
-                                                println!("[Rust-WARNING] Thermal high ({}). Sending THROTTLE", thermal);
+                                            } else if thermal >= 85.0 || thermal_status >= 3 {
+                                                println!("[Rust-WARNING] Thermal overload ({}C, status={}). Sending THROTTLE", thermal, thermal_status);
                                                 action_response = "ACTION: THROTTLE\n".to_string();
                                             }
 
                                             let hazard_type = json.get("hazard_type").and_then(|v| v.as_str()).unwrap_or("");
                                             if hazard_type == "Negative Obstacle" {
-                                                // BUG-74 fix: a missing GPS fix used to default to
-                                                // 40.7128, -74.0060 (New York City) rather than
-                                                // skipping the report. That's not "no report" — it's
-                                                // a real, specific, wrong civic report of a pothole in
-                                                // Manhattan every time GPS is unavailable. Only file
-                                                // the report when we actually have a location.
                                                 match (
-                                                    json.get("latitude").and_then(|v| v.as_f64()),
-                                                    json.get("longitude").and_then(|v| v.as_f64()),
+                                                    json.get("latitude").and_then(|v| v.as_f64()).filter(|v| v.is_finite() && (-90.0..=90.0).contains(v)),
+                                                    json.get("longitude").and_then(|v| v.as_f64()).filter(|v| v.is_finite() && (-180.0..=180.0).contains(v)),
                                                 ) {
                                                     (Some(lat), Some(lon)) => {
                                                         println!("[Rust-CIVIC] Negative obstacle detected. Logging to civic report.");
@@ -349,9 +374,9 @@ async fn muse_eeg_listener() {
                             // BUG-72 fix: de-duplicate the same way Guardian Angel does. A real
                             // panic spike shows up across several consecutive EEG samples, and
                             // without this each one fired its own Twilio SMS.
-                            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+                            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
                             let last = LAST_EEG_SOS_DISPATCH.load(Ordering::Relaxed);
-                            if now - last < 60 {
+                            if now.saturating_sub(last) < 60 && last != 0 {
                                 println!("[Rust-EEG] Panic spike detected, but SOS recently dispatched for this. Suppressing duplicate webhook.");
                             } else {
                                 LAST_EEG_SOS_DISPATCH.store(now, Ordering::Relaxed);
@@ -361,6 +386,7 @@ async fn muse_eeg_listener() {
                                     "EMERGENCY SOS: BlindAssistant User in distress! Type: NEURAL_PANIC_P300".to_string(),
                                     serde_json::json!({
                                         "alert_type": "NEURAL_PANIC_P300",
+                                        "confidence_score": 0.0,
                                         "user_id": "BLIND_USER_001"
                                     }),
                                 ));
@@ -375,14 +401,14 @@ async fn muse_eeg_listener() {
 }
 
 // Feature 110: System Latency Watchdog
-async fn latency_watchdog(thermal_load: f32, xai_buffer: Arc<Mutex<XAIBuffer>>) {
-    if thermal_load > 85.0 {
-        println!("[Rust-WARNING] Thermal Overload ({}C). Throttling C++ Camera Resolution.", thermal_load);
+async fn latency_watchdog(thermal_load: f32, thermal_status: u8, xai_buffer: Arc<Mutex<XAIBuffer>>) {
+    if thermal_load >= 85.0 || thermal_status >= 3 {
+        println!("[Rust-WARNING] Thermal Overload ({}C, status={}). Throttling C++ Camera Resolution.", thermal_load, thermal_status);
         xai_buffer.lock().await.log_decision(DecisionLog {
-            timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
+            timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
             subsystem: "LatencyWatchdog".to_string(),
             action: "Throttle Camera Resolution".to_string(),
-            reason: format!("Thermal load exceeded 85.0C (Current: {}C)", thermal_load),
+            reason: format!("Thermal load exceeded safety limit ({}C, status={})", thermal_load, thermal_status),
         });
     }
 }
@@ -390,9 +416,9 @@ async fn latency_watchdog(thermal_load: f32, xai_buffer: Arc<Mutex<XAIBuffer>>) 
 // Feature 107: Guardian Angel Protocol
 async fn guardian_angel(confidence: f32) {
     if confidence < 0.30 {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
         let last = LAST_SOS_DISPATCH.load(Ordering::Relaxed);
-        if now - last < 60 {
+        if now.saturating_sub(last) < 60 && last != 0 {
             println!("[Rust-SOS] Confidence critical ({}%), but SOS recently dispatched. Suppressing duplicate webhook.", confidence * 100.0);
             return;
         }
@@ -405,6 +431,7 @@ async fn guardian_angel(confidence: f32) {
             serde_json::json!({
                 "alert_type": "AI_CONFIDENCE_CRITICAL",
                 "confidence_score": confidence,
+                "ai_confidence": confidence,
                 "user_id": "BLIND_USER_001"
             }),
         ));
@@ -435,6 +462,7 @@ async fn main() {
     let telemetry_state = Arc::new(Mutex::new(TelemetryState {
         battery: 87.0, // Initial state
         thermal: 40.0,
+        thermal_status: 0,
         confidence: 0.95,
         variance: 0.05,
         ambient_light: 128.0, // neutral mid-gray, matches agents.py's own frame_stats fallback
@@ -478,10 +506,10 @@ async fn main() {
         
         let current_state = {
             let s = telemetry_state.lock().await;
-            (s.battery, s.thermal, s.confidence, s.variance, s.ambient_light,
+            (s.battery, s.thermal, s.thermal_status, s.confidence, s.variance, s.ambient_light,
              s.motion_state.clone(), s.has_variance)
         };
-        let (current_battery, current_thermal, current_confidence, current_variance, current_light,
+        let (current_battery, current_thermal, current_thermal_status, current_confidence, current_variance, current_light,
              current_motion, have_variance) = current_state;
         if have_variance {
             println!("[Rust-POLL] Motion state: {} (accel variance {:.4})",
@@ -502,7 +530,7 @@ async fn main() {
         let xai = Arc::clone(&xai_buffer);
         
         // Feature 110: System Latency Watchdog
-        latency_watchdog(current_thermal, Arc::clone(&xai)).await;
+        latency_watchdog(current_thermal, current_thermal_status, Arc::clone(&xai)).await;
         
         // Feature 107: Guardian Angel Protocol
         guardian_angel(current_confidence).await;
@@ -576,18 +604,25 @@ mod tests {
     #[tokio::test]
     async fn test_latency_watchdog_trigger() {
         let xai_buffer = Arc::new(Mutex::new(XAIBuffer::new(10)));
-        // Should trigger logging
-        latency_watchdog(90.0, Arc::clone(&xai_buffer)).await;
-        
+        // Should trigger logging on >=85C hardware temperature
+        latency_watchdog(90.0, 0, Arc::clone(&xai_buffer)).await;
+        // Should also trigger on Android PowerManager SEVERE/CRITICAL thermal_status >= 3
+        latency_watchdog(42.0, 3, Arc::clone(&xai_buffer)).await;
+        // Should NOT trigger on normal temperature and status
+        latency_watchdog(42.0, 1, Arc::clone(&xai_buffer)).await;
+
         let lock = xai_buffer.lock().await;
-        assert_eq!(lock.logs.len(), 1);
+        assert_eq!(lock.logs.len(), 2);
         assert_eq!(lock.logs[0].action, "Throttle Camera Resolution");
+        assert_eq!(lock.logs[1].action, "Throttle Camera Resolution");
     }
 
     #[tokio::test]
     async fn test_guardian_angel_trigger() {
-        // Just ensures it runs without panicking
+        // Ensures dedup/saturating_sub runs without panicking across threshold crossings
+        LAST_SOS_DISPATCH.store(u64::MAX, Ordering::Relaxed);
         guardian_angel(0.20).await;
+        LAST_SOS_DISPATCH.store(0, Ordering::Relaxed);
         guardian_angel(0.95).await;
     }
 }
