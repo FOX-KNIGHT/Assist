@@ -113,19 +113,19 @@ if errorlevel 1 (
 
 popd
 echo.
-echo Build succeeded! The .pyd is now in python_engine\.
+echo Build succeeded! The .pyd is now in services\orchestrator\.
 echo.
 REM BUG-62. Building it is not enough on Windows. Python 3.8+ ignores PATH when resolving an
 REM extension's DLL dependencies, so opencv_world4120.dll is unreachable however you set
 REM PATH -- it needs os.add_dll_directory, which main.py does at import time. main.py tries
-REM OPENCV_DLL_DIR first and then falls back to the repo's own opencv\build\x64\vc16\bin,
+REM OPENCV_DLL_DIR first and then falls back to the repo's own native\opencv\build\x64\vc16\bin,
 REM and it validates that the directory actually CONTAINS an opencv_world*.dll rather than
 REM merely existing (a real .env in this project once pointed it at C:\Windows\System32,
 REM which passes an isdir check and then suppresses the working fallback).
-if exist "%~dp0opencv\build\x64\vc16\bin\opencv_world*.dll" (
-    echo   DLLs: found opencv\build\x64\vc16\bin -- main.py will pick this up automatically.
+if exist "%REPO_ROOT%\native\opencv\build\x64\vc16\bin\opencv_world*.dll" (
+    echo   DLLs: found native\opencv\build\x64\vc16\bin -- main.py will pick this up automatically.
 ) else (
-    echo   NOTE: no opencv_world*.dll under opencv\build\x64\vc16\bin. Set OPENCV_DLL_DIR in
+    echo   NOTE: no opencv_world*.dll under native\opencv\build\x64\vc16\bin. Set OPENCV_DLL_DIR in
     echo         .env to the directory that has it, or the extension will build fine and
     echo         still report "Vision engine offline" at runtime.
 )

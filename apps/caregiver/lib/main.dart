@@ -33,6 +33,8 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter, FontFeature;
 
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HapticFeedback, SystemUiOverlayStyle;
 import 'package:maplibre/maplibre.dart';
@@ -889,8 +891,13 @@ class _MapScreenState extends State<MapScreen> {
   bool _sendingStop = false;
   late final GuidanceClient _guide;
   final List<Alert> _alerts = [];
+  static bool get _supportsVectorMap =>
+      kIsWeb ||
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
   bool _follow = true;
-  bool _offlineMap = false;
+  late bool _offlineMap = !_supportsVectorMap;
   bool _placed = false;
   Timer? _tick;
 
@@ -1184,20 +1191,24 @@ class _MapScreenState extends State<MapScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _RoundButton(
-                    icon: _offlineMap
-                        ? CupertinoIcons.map_fill
-                        : CupertinoIcons.globe,
-                    active: _offlineMap,
-                    tooltip: _offlineMap ? 'Switch to online vector map' : 'Offline tactical grid',
-                    onTap: () {
-                      setState(() {
-                        _offlineMap = !_offlineMap;
-                        if (_offlineMap) _map = null;
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 10),
+                  if (_supportsVectorMap) ...[
+                    _RoundButton(
+                      icon: _offlineMap
+                          ? CupertinoIcons.map_fill
+                          : CupertinoIcons.globe,
+                      active: _offlineMap,
+                      tooltip: _offlineMap
+                          ? 'Switch to online vector map'
+                          : 'Offline tactical grid',
+                      onTap: () {
+                        setState(() {
+                          _offlineMap = !_offlineMap;
+                          if (_offlineMap) _map = null;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   if (!_offlineMap) ...[
                     _RoundButton(
                       icon: _follow

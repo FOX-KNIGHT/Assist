@@ -49,6 +49,78 @@ jobs:
         $bin = Get-ChildItem -Path C:\tools\opencv -Filter "opencv_world*.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($bin) { $env:PATH = "$($bin.DirectoryName);$env:PATH" }
         .\build_cpp_win\Release\BlindAssistant_Verify.exe
+    - name: Install Rust (Windows)
+      uses: dtolnay/rust-toolchain@stable
+    - name: Test Rust safety governance (Windows)
+      working-directory: native/safety_governance
+      run: cargo test
+
+  build-caregiver-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/caregiver
+    steps:
+    - uses: actions/checkout@v4
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: 'stable'
+        flutter-version: '3.47.5'
+    - name: Fetch packages
+      run: flutter pub get
+    - name: Build Windows desktop release
+      run: |
+        flutter config --enable-windows-desktop
+        flutter build windows --release
+
+  build-cpp-macos:
+    runs-on: macos-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Install OpenCV, CMake, and pybind11
+      run: |
+        brew install cmake opencv
+        python -m pip install pybind11
+    - name: Configure, build, and verify native vision core (macOS)
+      run: |
+        PY=$(python -c "import sys; print(sys.executable)")
+        cmake -S native/vision_core -B build_cpp_mac -DPython3_EXECUTABLE="$PY"
+        cmake --build build_cpp_mac -j
+        ./build_cpp_mac/BlindAssistant_Headless --verify
+        PYTHONPATH=build_cpp_mac python -c "import blind_vision; w = blind_vision.BlindVisionWrapper(); print('blind_vision macOS backend:', w.backend_name())"
+    - name: Install Rust (macOS)
+      uses: dtolnay/rust-toolchain@stable
+    - name: Test Rust safety governance (macOS)
+      working-directory: native/safety_governance
+      run: cargo test
+
+  build-apple-apps:
+    runs-on: macos-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: 'stable'
+        flutter-version: '3.47.5'
+    - name: Run Sensor Bridge Swift wire protocol tests
+      working-directory: apps/sensor_bridge
+      run: |
+        swiftc -parse-as-library ios/Runner/WireProtocol.swift ios/Tests/wire_protocol_test.swift -o /tmp/wire_protocol_test
+        /tmp/wire_protocol_test
+    - name: Build Sensor Bridge iOS (no codesign)
+      working-directory: apps/sensor_bridge
+      run: |
+        flutter pub get
+        flutter build ios --no-codesign
+    - name: Build Caregiver macOS release and iOS (no codesign)
+      working-directory: apps/caregiver
+      run: |
+        flutter pub get
+        flutter build macos --release
+        flutter build ios --no-codesign
 
   test-contracts-and-python:
     runs-on: ubuntu-latest
