@@ -23,8 +23,8 @@ if(WIN32)
     # Windows GUI Executable (WIN32 subsystem matches wWinMain entrypoint)
     add_executable(BlindAssistant WIN32 BlindAssistant_VC.cpp ${CORE_SOURCES})
     target_link_libraries(BlindAssistant PRIVATE ${OpenCV_LIBS} winmm ole32 oleaut32 ws2_32 comctl32)
-    # Optional headless CLI verification / daemon target on Windows too
-    add_executable(BlindAssistant_Verify VerifyPipeline.cpp KalmanTracker.cpp KinematicsEngine.cpp OccupancyGrid.cpp)
+    # Headless CLI verification target on Windows
+    add_executable(BlindAssistant_Verify VerifyMain.cpp VerifyPipeline.cpp KalmanTracker.cpp KinematicsEngine.cpp OccupancyGrid.cpp)
     target_link_libraries(BlindAssistant_Verify PRIVATE ${OpenCV_LIBS})
 else()
     # macOS ARM64 / Linux Headless Executable (supports --verify flag and camera loop)
@@ -33,19 +33,18 @@ else()
 endif()
 
 # Python bindings (builds blind_vision.pyd / blind_vision.so if pybind11 is available)
+set(PYBIND11_FINDPYTHON ON)
+find_package(Python3 COMPONENTS Interpreter Development QUIET)
 find_package(pybind11 CONFIG QUIET)
-if(NOT pybind11_FOUND)
-    find_package(Python3 COMPONENTS Interpreter Development QUIET)
-    if(Python3_FOUND)
-        execute_process(
-            COMMAND "${Python3_EXECUTABLE}" -m pybind11 --cmakedir
-            OUTPUT_VARIABLE _pybind11_dir
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            ERROR_QUIET
-        )
-        if(_pybind11_dir)
-            find_package(pybind11 CONFIG QUIET PATHS "${_pybind11_dir}")
-        endif()
+if(NOT pybind11_FOUND AND Python3_FOUND)
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" -m pybind11 --cmakedir
+        OUTPUT_VARIABLE _pybind11_dir
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if(_pybind11_dir)
+        find_package(pybind11 CONFIG QUIET PATHS "${_pybind11_dir}")
     endif()
 endif()
 

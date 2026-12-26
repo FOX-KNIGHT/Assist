@@ -10,3 +10,8 @@
 -keepclassmembers class * {
     @androidx.annotation.Keep *;
 }
+
+# Flutter embedding optional deferred-components Play Core references
+-dontwarn com.google.android.play.core.splitcompat.SplitCompatApplication
+-dontwarn com.google.android.play.core.splitinstall.**
+-dontwarn com.google.android.play.core.tasks.**

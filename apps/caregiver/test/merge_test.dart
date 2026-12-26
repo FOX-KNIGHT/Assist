@@ -13,7 +13,6 @@
 //
 // Same defect ADMIN-02 recorded for `battery`, on a different set of fields. Fixed once, not nine
 // times — but merging is only honest with a per-field age, which is what the second group pins.
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';

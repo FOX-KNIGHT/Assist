@@ -96,11 +96,11 @@ VerificationReport VerifyPipeline::RunComprehensiveQA() {
         } else {
             rep.safetyAssertionsPassed++;
         }
-        auto kinJump = kinEngine.EstimateKinematics(
+        auto kinJump = kinEngine.EstimateMonocularHeuristicKinematics(
             cv::Rect(300, 200, 40, 200),
             cv::Rect(300, 200, 40, 10),
-            "person",
-            0.033f
+            0.033f,
+            "person"
         );
         if (std::fabs(kinJump.velocityZ) > Safety::MAX_SPEED_CAP_MPS + 1e-3f) {
             rep.safetyAssertionsFailed++;

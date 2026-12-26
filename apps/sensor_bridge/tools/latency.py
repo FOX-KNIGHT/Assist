@@ -38,7 +38,10 @@ import statistics
 import sys
 import threading
 import time
-import tkinter as tk
+try:
+    import tkinter as tk
+except ImportError:  # headless / CI environments without Tk
+    tk = None
 from dataclasses import dataclass, field
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -542,6 +545,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.mode != "auto" and Image is None:
         print("Pillow is required for compare/counter frame display: pip install pillow",
               file=sys.stderr)
+        return 1
+
+    if tk is None:
+        print("tkinter is required for GUI latency modes (install python3-tk).", file=sys.stderr)
         return 1
 
     if args.mode == "auto":

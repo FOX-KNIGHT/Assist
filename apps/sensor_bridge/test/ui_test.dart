@@ -5,7 +5,6 @@
 /// advances on truth, right up until the moment it lies about a subsystem that failed.
 library;
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:blind_sensor_bridge/ui.dart';
 

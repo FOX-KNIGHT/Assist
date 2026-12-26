@@ -4,6 +4,12 @@
 #pragma once
 #include <opencv2/opencv.hpp>
 #include <opencv2/dnn.hpp>
+#include <opencv2/objdetect.hpp>
+#ifdef __has_include
+#  if __has_include(<opencv2/xobjdetect.hpp>)
+#    include <opencv2/xobjdetect.hpp>
+#  endif
+#endif
 #include <vector>
 #include <string>
 #include <map>

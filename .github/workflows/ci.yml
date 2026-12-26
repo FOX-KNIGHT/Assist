@@ -12,14 +12,43 @@ env:
   DISABLE_CPP_VISION: "True"
 
 jobs:
+  build-cpp-linux:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install CMake and OpenCV dev headers
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y cmake build-essential libopencv-dev python3-dev python3-pybind11
+    - name: Configure, build, and verify native vision core
+      run: |
+        cmake -S native/vision_core -B build_cpp_linux
+        cmake --build build_cpp_linux -j
+        ./build_cpp_linux/BlindAssistant_Headless --verify
+        PYTHONPATH=build_cpp_linux python3 -c "import blind_vision; w = blind_vision.BlindVisionWrapper(); print('blind_vision backend:', w.backend_name())"
+
   build-cpp-windows:
     runs-on: windows-latest
     steps:
     - uses: actions/checkout@v4
-    - name: Add MSBuild to PATH
-      uses: microsoft/setup-msbuild@v2
-    - name: Build BlindAssistant C++ Solution
-      run: msbuild native/BlindAssistant.sln /p:Configuration=Release /p:Platform=x64
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Install OpenCV SDK and pybind11
+      shell: pwsh
+      run: |
+        choco install opencv -y --no-progress
+        python -m pip install pybind11
+    - name: Configure, build, and verify native vision core (Windows)
+      shell: pwsh
+      run: |
+        $cfg = Get-ChildItem -Path C:\tools\opencv -Filter "OpenCVConfig.cmake" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $cfg) { throw "OpenCVConfig.cmake not found under C:\tools\opencv" }
+        cmake -S native/vision_core -B build_cpp_win -DOpenCV_DIR="$($cfg.DirectoryName)"
+        cmake --build build_cpp_win --config Release -j
+        $bin = Get-ChildItem -Path C:\tools\opencv -Filter "opencv_world*.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($bin) { $env:PATH = "$($bin.DirectoryName);$env:PATH" }
+        .\build_cpp_win\Release\BlindAssistant_Verify.exe
 
   test-contracts-and-python:
     runs-on: ubuntu-latest
@@ -33,6 +62,10 @@ jobs:
         cache-dependency-path: services/orchestrator/requirements.txt
     - name: Verify C++/Python shared safety contracts
       run: python packages/contracts/generate_contracts.py --check
+    - name: Install system media & audio libs
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libgl1 libglib2.0-0 libportaudio2 libsndfile1 ffmpeg espeak-ng
     - name: Install dependencies
       run: |
         cd services/orchestrator
@@ -65,6 +98,20 @@ jobs:
       run: |
         cd native/safety_governance
         cargo test --verbose
+
+  test-julia:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Setup Julia
+      uses: julia-actions/setup-julia@v2
+      with:
+        version: '1'
+    - name: Run Julia reference physics tests
+      run: |
+        cd services/julia_physics
+        julia -e 'using Pkg; Pkg.add(["ZMQ", "JSON"])'
+        julia test_physics.jl
 
   test-console-ui:
     runs-on: ubuntu-latest
@@ -100,24 +147,37 @@ jobs:
     - uses: subosito/flutter-action@v2
       with:
         channel: 'stable'
-    - name: Fetch packages & run analyze/tests
+    - name: Fetch packages, analyze, test, and build Web & Android release APK
       run: |
         flutter pub get
         flutter analyze
         flutter test
+        flutter build web --release
+        flutter build apk --release
 
   test-sensor-bridge:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/sensor_bridge
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
       with:
         python-version: '3.11'
     - name: Run Sensor Bridge Python tests
-      run: python -m pytest tests/ -k "not TestSocketSource" -v
+      working-directory: apps/sensor_bridge
+      run: |
+        python -m pip install pytest
+        python -m pytest tests/ -v
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: 'stable'
+    - name: Run Sensor Bridge Flutter analyze, tests, APK build & Kotlin unit tests
+      working-directory: apps/sensor_bridge
+      run: |
+        flutter pub get
+        flutter analyze
+        flutter test
+        flutter build apk --release
+        cd android && ./gradlew testDebugUnitTest --console=plain
 
   test-face-service:
     runs-on: ubuntu-latest
@@ -129,5 +189,8 @@ jobs:
     - uses: actions/setup-python@v5
       with:
         python-version: '3.11'
-    - name: Compile-check face recognition service
-      run: python -m py_compile service.py gallery.py embedder.py
+    - name: Install FastAPI test deps and run unit tests
+      run: |
+        pip install pytest fastapi httpx opencv-python-headless numpy pydantic python-dotenv
+        python -m py_compile service.py gallery.py embedder.py
+        pytest -q tests/
