@@ -59,8 +59,10 @@ except Exception:
 try:
     import slab
     HAS_SLAB = True
-except Exception:
+except Exception as _slab_err:
     HAS_SLAB = False
+    print(f"[TTS] `slab` unavailable ({type(_slab_err).__name__}: {_slab_err}); "
+          "falling back to ILD/ITD panning.")
 
 class AudioProcessor:
     def __init__(self):
