@@ -144,16 +144,24 @@ jobs:
         working-directory: apps/caregiver
     steps:
     - uses: actions/checkout@v4
+    - uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: '21'
     - uses: subosito/flutter-action@v2
       with:
         channel: 'stable'
-    - name: Fetch packages, analyze, test, and build Web & Android release APK
-      run: |
-        flutter pub get
-        flutter analyze
-        flutter test
-        flutter build web --release
-        flutter build apk --release
+        flutter-version: '3.47.5'
+    - name: Fetch packages
+      run: flutter pub get
+    - name: Analyze Dart code
+      run: flutter analyze
+    - name: Run Flutter unit & widget tests
+      run: flutter test
+    - name: Build Web release
+      run: flutter build web --release
+    - name: Build Android release APK (R8 enabled)
+      run: flutter build apk --release
 
   test-sensor-bridge:
     runs-on: ubuntu-latest
@@ -167,17 +175,29 @@ jobs:
       run: |
         python -m pip install pytest
         python -m pytest tests/ -v
+    - uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: '21'
     - uses: subosito/flutter-action@v2
       with:
         channel: 'stable'
-    - name: Run Sensor Bridge Flutter analyze, tests, APK build & Kotlin unit tests
+        flutter-version: '3.47.5'
+    - name: Fetch Sensor Bridge packages
       working-directory: apps/sensor_bridge
-      run: |
-        flutter pub get
-        flutter analyze
-        flutter test
-        flutter build apk --release
-        cd android && ./gradlew testDebugUnitTest --console=plain
+      run: flutter pub get
+    - name: Analyze Sensor Bridge Dart code
+      working-directory: apps/sensor_bridge
+      run: flutter analyze
+    - name: Run Sensor Bridge Flutter tests
+      working-directory: apps/sensor_bridge
+      run: flutter test
+    - name: Build Sensor Bridge Android release APK
+      working-directory: apps/sensor_bridge
+      run: flutter build apk --release
+    - name: Run Sensor Bridge Kotlin unit tests
+      working-directory: apps/sensor_bridge/android
+      run: ./gradlew testDebugUnitTest --console=plain
 
   test-face-service:
     runs-on: ubuntu-latest
