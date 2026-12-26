@@ -74,7 +74,18 @@ jobs:
     - name: Verify slab KEMAR HRTF dataset loads
       run: |
         cd services/orchestrator
-        python -c "import sounddevice, slab; k = slab.HRTF.kemar(); print('SLAB_KEMAR_OK:', k.n_sources)"
+        python -c '
+        import sys, traceback
+        try:
+            import audio
+            m = audio.TTSMixer()
+            assert m._hrtf is not None, f"HAS_SLAB={audio.HAS_SLAB}, hrtf=None"
+            print("SLAB_KEMAR_OK:", m._hrtf.n_sources)
+        except Exception:
+            for line in traceback.format_exc().splitlines():
+                print("::error::" + line)
+            sys.exit(1)
+        '
     - name: Run Python orchestrator test suite
       run: |
         cd services/orchestrator

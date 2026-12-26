@@ -56,13 +56,25 @@ except Exception:
 # above, for the same reason — apply_hrtf_spatialization() checks HAS_SLAB and falls back to the
 # existing ILD/ITD panner (apply_spatial_panning) if it's False, so a lean install without this
 # dependency degrades to the audio behaviour that already existed, not a crash.
+_masked_sd = False
 try:
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("MPLBACKEND"):
+        os.environ["MPLBACKEND"] = "Agg"
+    # slab.sound imports sounddevice catching only ImportError; on headless Linux without a
+    # working PortAudio runtime, sounddevice raises OSError/PortAudioError and would disable
+    # MIT KEMAR HRTF convolution even though HRTF DSP requires only numpy and scipy.
+    if not HAS_SOUNDDEVICE and "sounddevice" not in sys.modules:
+        sys.modules["sounddevice"] = None
+        _masked_sd = True
     import slab
     HAS_SLAB = True
 except Exception as _slab_err:
     HAS_SLAB = False
     print(f"[TTS] `slab` unavailable ({type(_slab_err).__name__}: {_slab_err}); "
           "falling back to ILD/ITD panning.")
+finally:
+    if _masked_sd and sys.modules.get("sounddevice") is None:
+        sys.modules.pop("sounddevice", None)
 
 class AudioProcessor:
     def __init__(self):
