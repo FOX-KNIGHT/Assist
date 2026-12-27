@@ -343,8 +343,8 @@ class AerialScenePainter extends CustomPainter {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    final dx = at.dx.clamp(4.0, math.max(4.0, size.width - tp.width - 4.0));
-    final dy = at.dy.clamp(4.0, math.max(4.0, size.height - tp.height - 4.0));
+    final dx = at.dx.clamp(4.0, math.max(4.0, size.width - tp.width - 4.0)).toDouble();
+    final dy = at.dy.clamp(4.0, math.max(4.0, size.height - tp.height - 4.0)).toDouble();
     tp.paint(c, Offset(dx, dy));
   }
 

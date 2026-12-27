@@ -50,7 +50,8 @@ jobs:
         if ($bin) { $env:PATH = "$($bin.DirectoryName);$env:PATH" }
         .\build_cpp_win\Release\BlindAssistant_Verify.exe
         $env:PYTHONPATH = "build_cpp_win\Release"
-        python -c "import blind_vision; w = blind_vision.BlindVisionWrapper(); print('blind_vision Windows backend:', w.backend_name())"
+        if ($bin) { $env:OPENCV_DLL_DIR = "$($bin.DirectoryName)" }
+        python -c "import os; d = os.environ.get('OPENCV_DLL_DIR'); d and hasattr(os, 'add_dll_directory') and os.add_dll_directory(d); import blind_vision; w = blind_vision.BlindVisionWrapper(); print('blind_vision Windows backend:', w.backend_name())"
     - name: Install Rust (Windows)
       uses: dtolnay/rust-toolchain@stable
       with:

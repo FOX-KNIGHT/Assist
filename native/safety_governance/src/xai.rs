@@ -1,5 +1,5 @@
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use serde::{Serialize, Deserialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DecisionLog {
@@ -33,7 +33,10 @@ impl XAIBuffer {
         if self.logs.len() >= self.capacity {
             self.logs.pop_front();
         }
-        println!("[Rust-XAI] Decision Logged: [{}] {} -> {}", decision.subsystem, decision.action, decision.reason);
+        println!(
+            "[Rust-XAI] Decision Logged: [{}] {} -> {}",
+            decision.subsystem, decision.action, decision.reason
+        );
         self.logs.push_back(decision);
     }
 

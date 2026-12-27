@@ -1,8 +1,8 @@
 // Subsystem 5: Energy Management
 
+use crate::xai::{DecisionLog, XAIBuffer};
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use crate::xai::{XAIBuffer, DecisionLog};
 
 const MIN_STATIONARY_SAMPLES: usize = 3;
 const STATIONARY_MEAN_VARIANCE_THRESHOLD: f32 = 0.1;
@@ -11,7 +11,10 @@ const STATIONARY_MEAN_VARIANCE_THRESHOLD: f32 = 0.1;
 // Expects a window of pre-computed per-poll accelerometer variance values (NOT raw samples).
 // Uses the mean variance across the window — computing variance-of-variances would wrongly
 // classify steady walking (e.g. [2.5, 2.5, 2.5]) as 0.0 ("stationary").
-pub async fn manage_yolo_sleep_state(variance_history: &[f32], xai_buffer: Arc<Mutex<XAIBuffer>>) -> bool {
+pub async fn manage_yolo_sleep_state(
+    variance_history: &[f32],
+    xai_buffer: Arc<Mutex<XAIBuffer>>,
+) -> bool {
     if variance_history.len() < MIN_STATIONARY_SAMPLES {
         return false;
     }
@@ -25,10 +28,16 @@ pub async fn manage_yolo_sleep_state(variance_history: &[f32], xai_buffer: Arc<M
         println!("[Rust-ENERGY] User is stationary (Mean accel variance: {:.3}). Forcing C++ YOLO pipelines into SLEEP mode.", mean_variance);
 
         xai_buffer.lock().await.log_decision(DecisionLog {
-            timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
+            timestamp: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
             subsystem: "EnergyManager".to_string(),
             action: "YOLO_SLEEP_MODE".to_string(),
-            reason: format!("Mean accelerometer variance is below threshold ({}): {:.3}", STATIONARY_MEAN_VARIANCE_THRESHOLD, mean_variance),
+            reason: format!(
+                "Mean accelerometer variance is below threshold ({}): {:.3}",
+                STATIONARY_MEAN_VARIANCE_THRESHOLD, mean_variance
+            ),
         });
 
         return true;
@@ -39,12 +48,21 @@ pub async fn manage_yolo_sleep_state(variance_history: &[f32], xai_buffer: Arc<M
 // Feature 112: Model Quantization Watchdog
 pub const LOW_BATTERY_QUANTIZE_PCT: f32 = 20.0;
 
-pub async fn manage_quantization(battery_percentage: f32, xai_buffer: Arc<Mutex<XAIBuffer>>) -> String {
+pub async fn manage_quantization(
+    battery_percentage: f32,
+    xai_buffer: Arc<Mutex<XAIBuffer>>,
+) -> String {
     if battery_percentage.is_finite() && battery_percentage < LOW_BATTERY_QUANTIZE_PCT {
-        println!("[Rust-ENERGY] Battery critical ({}%). Forcing AI models from FP16 to INT8.", battery_percentage);
+        println!(
+            "[Rust-ENERGY] Battery critical ({}%). Forcing AI models from FP16 to INT8.",
+            battery_percentage
+        );
 
         xai_buffer.lock().await.log_decision(DecisionLog {
-            timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
+            timestamp: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
             subsystem: "QuantizationWatchdog".to_string(),
             action: "SWITCH_TO_INT8".to_string(),
             reason: format!("Battery level critical: {}%", battery_percentage),

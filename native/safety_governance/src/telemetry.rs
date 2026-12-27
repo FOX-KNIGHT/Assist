@@ -1,15 +1,16 @@
 // Subsystem 2: The Black Box & External Telemetry
 
-use tokio::fs::OpenOptions;
-use tokio::io::AsyncWriteExt;
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-
+use tokio::fs::OpenOptions;
+use tokio::io::AsyncWriteExt;
 
 // Feature 129: Civic Accessibility Auditor
 pub async fn log_broken_sidewalk(lat: f64, lon: f64) {
-    println!("[Rust-CIVIC] Logging pothole at coordinates {}, {} to municipal JSON report.", lat, lon);
+    println!(
+        "[Rust-CIVIC] Logging pothole at coordinates {}, {} to municipal JSON report.",
+        lat, lon
+    );
 
     let report = json!({
         "timestamp": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
@@ -24,8 +25,16 @@ pub async fn log_broken_sidewalk(lat: f64, lon: f64) {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| ".".to_string());
     let _ = std::fs::create_dir_all(&dir);
-    let path = format!("{}/civic_accessibility_report.json", dir.trim_end_matches('/'));
-    match OpenOptions::new().create(true).append(true).open(&path).await {
+    let path = format!(
+        "{}/civic_accessibility_report.json",
+        dir.trim_end_matches('/')
+    );
+    match OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .await
+    {
         Ok(mut file) => {
             let mut data_str = report.to_string();
             data_str.push('\n');
@@ -52,4 +61,3 @@ pub async fn start_braille_gatt_server() {
     tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
     println!("[Rust-BLE][MOCK] Simulated GATT Characteristic 'Braille Output' UUID 0000ffe1-0000-1000-8000-00805f9b34fb — placeholder only, not a real BLE advertisement.");
 }
-

@@ -1,20 +1,20 @@
-pub mod telemetry;
-pub mod sanity;
-pub mod privacy;
-pub mod energy;
 pub mod blackbox;
+pub mod energy;
+pub mod privacy;
+pub mod sanity;
+pub mod telemetry;
 pub mod xai;
 
-use std::time::Duration;
-use tokio::time::sleep;
-use tokio::net::TcpListener;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-use std::sync::Arc;
-use tokio::sync::Mutex;
 use blackbox::{BlackBox, TelemetryFrame};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::Mutex;
+use tokio::time::sleep;
 
-use xai::{XAIBuffer, DecisionLog};
 use std::sync::atomic::{AtomicU64, Ordering};
+use xai::{DecisionLog, XAIBuffer};
 
 static LAST_SOS_DISPATCH: AtomicU64 = AtomicU64::new(0);
 // BUG-72 fix: the EEG P300 panic path had no de-duplication at all, unlike the confidence-based
@@ -99,7 +99,11 @@ fn twilio_config() -> Option<(String, String, String, String)> {
     }
 }
 
-async fn dispatch_sos_webhook(alert_type: &'static str, sms_body: String, fallback_json: serde_json::Value) {
+async fn dispatch_sos_webhook(
+    alert_type: &'static str,
+    sms_body: String,
+    fallback_json: serde_json::Value,
+) {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
@@ -115,9 +119,14 @@ async fn dispatch_sos_webhook(alert_type: &'static str, sms_body: String, fallba
     let mut success = false;
 
     while retries > 0 && !success {
-        let res = if let Some((ref account_sid, ref auth_token, ref from_num, ref to_num)) = twilio {
-            let url = format!("https://api.twilio.com/2010-04-01/Accounts/{}/Messages.json", account_sid);
-            client.post(&url)
+        let res = if let Some((ref account_sid, ref auth_token, ref from_num, ref to_num)) = twilio
+        {
+            let url = format!(
+                "https://api.twilio.com/2010-04-01/Accounts/{}/Messages.json",
+                account_sid
+            );
+            client
+                .post(&url)
                 .basic_auth(account_sid, Some(auth_token))
                 .form(&[
                     ("To", to_num.clone()),
@@ -136,19 +145,33 @@ async fn dispatch_sos_webhook(alert_type: &'static str, sms_body: String, fallba
 
         match res {
             Ok(resp) if resp.status().is_success() => {
-                println!("[Rust-SOS] {} webhook dispatched successfully (HTTP {}).", alert_type, resp.status());
+                println!(
+                    "[Rust-SOS] {} webhook dispatched successfully (HTTP {}).",
+                    alert_type,
+                    resp.status()
+                );
                 success = true;
             }
             Ok(resp) => {
                 let code = resp.status();
-                println!("[Rust-SOS] {} webhook rejected with HTTP {}. Retries left: {}", alert_type, code, retries - 1);
+                println!(
+                    "[Rust-SOS] {} webhook rejected with HTTP {}. Retries left: {}",
+                    alert_type,
+                    code,
+                    retries - 1
+                );
                 retries -= 1;
                 if retries > 0 {
                     tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
                 }
             }
             Err(e) => {
-                println!("[Rust-SOS] {} webhook dispatch failed: {}. Retries left: {}", alert_type, e, retries - 1);
+                println!(
+                    "[Rust-SOS] {} webhook dispatch failed: {}. Retries left: {}",
+                    alert_type,
+                    e,
+                    retries - 1
+                );
                 retries -= 1;
                 if retries > 0 {
                     tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
@@ -158,7 +181,10 @@ async fn dispatch_sos_webhook(alert_type: &'static str, sms_body: String, fallba
     }
 
     if !success {
-        println!("[Rust-SOS] ALL {} WEBHOOK RETRIES FAILED. FALLING BACK TO LOCAL AUDIO CUE.", alert_type);
+        println!(
+            "[Rust-SOS] ALL {} WEBHOOK RETRIES FAILED. FALLING BACK TO LOCAL AUDIO CUE.",
+            alert_type
+        );
         if let Ok(socket) = tokio::net::UdpSocket::bind("127.0.0.1:0").await {
             let json_payload = serde_json::json!({
                 "type": "local_sos",
@@ -227,13 +253,22 @@ async fn heartbeat_monitor(
     port: u16,
 ) {
     let bind_addr = format!("127.0.0.1:{}", port);
-    println!("[Rust] Guardian Daemon Online. Binding TCP Socket for IPC Heartbeat on {}...", bind_addr);
+    println!(
+        "[Rust] Guardian Daemon Online. Binding TCP Socket for IPC Heartbeat on {}...",
+        bind_addr
+    );
     let mut bound: Option<TcpListener> = None;
     for attempt in 1..=5 {
         match TcpListener::bind(&bind_addr).await {
-            Ok(l) => { bound = Some(l); break; }
+            Ok(l) => {
+                bound = Some(l);
+                break;
+            }
             Err(e) => {
-                println!("[Rust-CRITICAL] Bind attempt {}/5 for {} failed: {}. Retrying in 2s...", attempt, bind_addr, e);
+                println!(
+                    "[Rust-CRITICAL] Bind attempt {}/5 for {} failed: {}. Retrying in 2s...",
+                    attempt, bind_addr, e
+                );
                 sleep(Duration::from_secs(2)).await;
             }
         }
@@ -246,195 +281,278 @@ async fn heartbeat_monitor(
         }
     };
     {
-            println!("[Rust] TCP Heartbeat listener bound successfully.");
-            loop {
-                match listener.accept().await {
-                    Ok((mut socket, addr)) => {
-                        println!("[Rust-IPC] Connection accepted from {}", addr);
-                        let xai_clone = Arc::clone(&xai_buffer);
-                        let state = Arc::clone(&state);
-                        let expected_auth = format!("AUTH {}", secret);
+        println!("[Rust] TCP Heartbeat listener bound successfully.");
+        loop {
+            match listener.accept().await {
+                Ok((mut socket, addr)) => {
+                    println!("[Rust-IPC] Connection accepted from {}", addr);
+                    let xai_clone = Arc::clone(&xai_buffer);
+                    let state = Arc::clone(&state);
+                    let expected_auth = format!("AUTH {}", secret);
 
-                        tokio::spawn(async move {
-                            let (read_half, mut write_half) = socket.split();
-                            let mut reader = tokio::io::BufReader::new(read_half);
-                            let mut raw_line = Vec::with_capacity(1024);
+                    tokio::spawn(async move {
+                        let (read_half, mut write_half) = socket.split();
+                        let mut reader = tokio::io::BufReader::new(read_half);
+                        let mut raw_line = Vec::with_capacity(1024);
 
-                            match tokio::time::timeout(
-                                Duration::from_secs(5),
-                                read_bounded_line(&mut reader, &mut raw_line, MAX_IPC_LINE_BYTES),
-                            ).await {
-                                Ok(Ok(n)) if n > 0 => {
-                                    let auth_line = match std::str::from_utf8(&raw_line) {
-                                        Ok(s) => s.trim_end(),
-                                        Err(_) => {
-                                            println!("[Rust-IPC] Non-UTF8 auth line from {}. Rejecting.", addr);
-                                            return;
-                                        }
-                                    };
-                                    if !constant_time_eq(auth_line.as_bytes(), expected_auth.as_bytes()) {
-                                        println!("[Rust-IPC] Authentication failed from {}. Rejecting connection.", addr);
+                        match tokio::time::timeout(
+                            Duration::from_secs(5),
+                            read_bounded_line(&mut reader, &mut raw_line, MAX_IPC_LINE_BYTES),
+                        )
+                        .await
+                        {
+                            Ok(Ok(n)) if n > 0 => {
+                                let auth_line = match std::str::from_utf8(&raw_line) {
+                                    Ok(s) => s.trim_end(),
+                                    Err(_) => {
+                                        println!(
+                                            "[Rust-IPC] Non-UTF8 auth line from {}. Rejecting.",
+                                            addr
+                                        );
                                         return;
                                     }
-                                }
-                                _ => {
-                                    println!("[Rust-IPC] Authentication timeout or invalid payload from {}.", addr);
+                                };
+                                if !constant_time_eq(auth_line.as_bytes(), expected_auth.as_bytes())
+                                {
+                                    println!("[Rust-IPC] Authentication failed from {}. Rejecting connection.", addr);
                                     return;
                                 }
                             }
-                            println!("[Rust-IPC] {} authenticated.", addr);
+                            _ => {
+                                println!(
+                                    "[Rust-IPC] Authentication timeout or invalid payload from {}.",
+                                    addr
+                                );
+                                return;
+                            }
+                        }
+                        println!("[Rust-IPC] {} authenticated.", addr);
 
-                            loop {
-                                match tokio::time::timeout(
-                                    Duration::from_secs(10),
-                                    read_bounded_line(&mut reader, &mut raw_line, MAX_IPC_LINE_BYTES),
-                                ).await {
-                                    Ok(Ok(n)) if n > 0 => {
-                                        let msg_str = match std::str::from_utf8(&raw_line) {
-                                            Ok(s) => s.trim(),
-                                            Err(_) => continue,
+                        loop {
+                            match tokio::time::timeout(
+                                Duration::from_secs(10),
+                                read_bounded_line(&mut reader, &mut raw_line, MAX_IPC_LINE_BYTES),
+                            )
+                            .await
+                            {
+                                Ok(Ok(n)) if n > 0 => {
+                                    let msg_str = match std::str::from_utf8(&raw_line) {
+                                        Ok(s) => s.trim(),
+                                        Err(_) => continue,
+                                    };
+                                    if msg_str.is_empty() {
+                                        continue;
+                                    }
+                                    if let Ok(json) =
+                                        serde_json::from_str::<serde_json::Value>(msg_str)
+                                    {
+                                        let mut action_response = "ACTION: OK\n".to_string();
+
+                                        let privacy_mode = match json.get("privacy_mode") {
+                                            Some(serde_json::Value::Bool(b)) => *b,
+                                            _ => false,
                                         };
-                                        if msg_str.is_empty() { continue; }
-                                        if let Ok(json) = serde_json::from_str::<serde_json::Value>(msg_str) {
-                                            let mut action_response = "ACTION: OK\n".to_string();
 
-                                            let privacy_mode = match json.get("privacy_mode") {
-                                                Some(serde_json::Value::Bool(b)) => *b,
-                                                _ => false,
+                                        let (
+                                            confidence,
+                                            thermal,
+                                            thermal_status,
+                                            battery,
+                                            should_log_quant,
+                                        ) = {
+                                            let mut s = state.lock().await;
+                                            s.has_telemetry = true;
+                                            if let Some(v) = json
+                                                .get("ai_confidence")
+                                                .or_else(|| json.get("confidence_score"))
+                                                .and_then(|v| v.as_f64())
+                                                .filter(|v| {
+                                                    v.is_finite() && (0.0..=1.0).contains(v)
+                                                })
+                                            {
+                                                s.confidence = v as f32;
+                                            }
+                                            if let Some(v) = json
+                                                .get("thermal")
+                                                .or_else(|| json.get("cpu_temp_c"))
+                                                .and_then(|v| v.as_f64())
+                                                .filter(|v| {
+                                                    v.is_finite() && (-20.0..=150.0).contains(v)
+                                                })
+                                            {
+                                                s.thermal = v as f32;
+                                            }
+                                            if let Some(v) = json
+                                                .get("thermal_status")
+                                                .and_then(|v| v.as_u64())
+                                                .filter(|v| *v <= 6)
+                                            {
+                                                s.thermal_status = v as u8;
+                                            }
+                                            if let Some(v) =
+                                                json.get("battery").and_then(|v| v.as_f64()).filter(
+                                                    |v| v.is_finite() && (0.0..=100.0).contains(v),
+                                                )
+                                            {
+                                                s.battery = v as f32;
+                                            }
+                                            if let Some(v) = json
+                                                .get("variance")
+                                                .and_then(|v| v.as_f64())
+                                                .filter(|v| v.is_finite() && *v >= 0.0)
+                                            {
+                                                s.variance = v as f32;
+                                                s.has_variance = true;
+                                            }
+                                            if let Some(v) = json
+                                                .get("ambient_light")
+                                                .and_then(|v| v.as_f64())
+                                                .filter(|v| v.is_finite() && *v >= 0.0)
+                                            {
+                                                s.ambient_light = v as f32;
+                                                s.has_ambient_light = true;
+                                            }
+                                            if let Some(v) =
+                                                json.get("motion_state").and_then(|v| v.as_str())
+                                            {
+                                                s.motion_state = v.to_string();
+                                            }
+                                            let low_batt =
+                                                s.battery < crate::energy::LOW_BATTERY_QUANTIZE_PCT;
+                                            let edge = low_batt && s.last_quant_mode != "INT8";
+                                            s.last_quant_mode = if low_batt {
+                                                "INT8".to_string()
+                                            } else {
+                                                "FP16".to_string()
                                             };
+                                            (
+                                                s.confidence as f64,
+                                                s.thermal as f64,
+                                                s.thermal_status,
+                                                s.battery as f64,
+                                                edge,
+                                            )
+                                        };
 
-                                            let (confidence, thermal, thermal_status, battery, should_log_quant) = {
-                                                let mut s = state.lock().await;
-                                                s.has_telemetry = true;
-                                                if let Some(v) = json.get("ai_confidence")
-                                                    .or_else(|| json.get("confidence_score"))
-                                                    .and_then(|v| v.as_f64())
-                                                    .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
-                                                {
-                                                    s.confidence = v as f32;
-                                                }
-                                                if let Some(v) = json.get("thermal")
-                                                    .or_else(|| json.get("cpu_temp_c"))
-                                                    .and_then(|v| v.as_f64())
-                                                    .filter(|v| v.is_finite() && (-20.0..=150.0).contains(v))
-                                                {
-                                                    s.thermal = v as f32;
-                                                }
-                                                if let Some(v) = json.get("thermal_status")
-                                                    .and_then(|v| v.as_u64())
-                                                    .filter(|v| *v <= 6)
-                                                {
-                                                    s.thermal_status = v as u8;
-                                                }
-                                                if let Some(v) = json.get("battery")
-                                                    .and_then(|v| v.as_f64())
-                                                    .filter(|v| v.is_finite() && (0.0..=100.0).contains(v))
-                                                {
-                                                    s.battery = v as f32;
-                                                }
-                                                if let Some(v) = json.get("variance")
-                                                    .and_then(|v| v.as_f64())
-                                                    .filter(|v| v.is_finite() && *v >= 0.0)
-                                                {
-                                                    s.variance = v as f32;
-                                                    s.has_variance = true;
-                                                }
-                                                if let Some(v) = json.get("ambient_light")
-                                                    .and_then(|v| v.as_f64())
-                                                    .filter(|v| v.is_finite() && *v >= 0.0)
-                                                {
-                                                    s.ambient_light = v as f32;
-                                                    s.has_ambient_light = true;
-                                                }
-                                                if let Some(v) = json.get("motion_state").and_then(|v| v.as_str()) {
-                                                    s.motion_state = v.to_string();
-                                                }
-                                                let low_batt = s.battery < crate::energy::LOW_BATTERY_QUANTIZE_PCT;
-                                                let edge = low_batt && s.last_quant_mode != "INT8";
-                                                s.last_quant_mode = if low_batt { "INT8".to_string() } else { "FP16".to_string() };
-                                                (s.confidence as f64, s.thermal as f64, s.thermal_status, s.battery as f64, edge)
-                                            };
+                                        if let (Some(prev_pos), Some(curr_pos), Some(dt)) = (
+                                            json.get("prev_pos_m").and_then(|v| v.as_f64()),
+                                            json.get("curr_pos_m").and_then(|v| v.as_f64()),
+                                            json.get("dt_s").and_then(|v| v.as_f64()),
+                                        ) {
+                                            if dt.is_finite()
+                                                && dt > 0.0
+                                                && !crate::sanity::vet_yolo_inference(
+                                                    prev_pos as f32,
+                                                    curr_pos as f32,
+                                                    dt as f32,
+                                                )
+                                            {
+                                                println!("[Rust-SANITY] Hallucination veto applied — ignoring this telemetry frame.");
+                                                let _ = write_half
+                                                    .write_all(
+                                                        "ACTION: VETO_HALLUCINATION\n".as_bytes(),
+                                                    )
+                                                    .await;
+                                                continue;
+                                            }
+                                        }
 
-                                            if let (Some(prev_pos), Some(curr_pos), Some(dt)) = (
-                                                json.get("prev_pos_m").and_then(|v| v.as_f64()),
-                                                json.get("curr_pos_m").and_then(|v| v.as_f64()),
-                                                json.get("dt_s").and_then(|v| v.as_f64()),
+                                        if should_log_quant {
+                                            let quant_mode = crate::energy::manage_quantization(
+                                                battery as f32,
+                                                Arc::clone(&xai_clone),
+                                            )
+                                            .await;
+                                            if quant_mode == "INT8" {
+                                                println!("[Rust-ENERGY] Battery low ({}%). Triggered INT8 quantization.", battery);
+                                                action_response = "ACTION: THROTTLE\n".to_string();
+                                            }
+                                        } else if battery
+                                            < crate::energy::LOW_BATTERY_QUANTIZE_PCT as f64
+                                        {
+                                            action_response = "ACTION: THROTTLE\n".to_string();
+                                        }
+
+                                        // Safety-critical SOS / thermal throttle must NOT be suppressed by privacy mode.
+                                        if confidence < 0.30 {
+                                            println!("[Rust-SOS] Confidence critical ({}). Sending SOS_DISPATCH", confidence);
+                                            action_response = "ACTION: SOS_DISPATCH\n".to_string();
+                                        } else if thermal >= 85.0 || thermal_status >= 3 {
+                                            println!("[Rust-WARNING] Thermal overload ({}C, status={}). Sending THROTTLE", thermal, thermal_status);
+                                            action_response = "ACTION: THROTTLE\n".to_string();
+                                        } else if privacy_mode {
+                                            println!("[Rust-PRIVACY] Governance locked. Sending PRIVACY_LOCKDOWN");
+                                            action_response =
+                                                "ACTION: PRIVACY_LOCKDOWN\n".to_string();
+                                        }
+
+                                        let hazard_type = json
+                                            .get("hazard_type")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("");
+                                        if hazard_type.starts_with("Negative Obstacle") {
+                                            match (
+                                                json.get("latitude")
+                                                    .and_then(|v| v.as_f64())
+                                                    .filter(|v| {
+                                                        v.is_finite() && (-90.0..=90.0).contains(v)
+                                                    }),
+                                                json.get("longitude")
+                                                    .and_then(|v| v.as_f64())
+                                                    .filter(|v| {
+                                                        v.is_finite()
+                                                            && (-180.0..=180.0).contains(v)
+                                                    }),
                                             ) {
-                                                if dt.is_finite() && dt > 0.0 && !crate::sanity::vet_yolo_inference(prev_pos as f32, curr_pos as f32, dt as f32) {
-                                                    println!("[Rust-SANITY] Hallucination veto applied — ignoring this telemetry frame.");
-                                                    let _ = write_half.write_all("ACTION: VETO_HALLUCINATION\n".as_bytes()).await;
-                                                    continue;
+                                                (Some(lat), Some(lon)) => {
+                                                    println!("[Rust-CIVIC] Negative obstacle detected. Logging to civic report.");
+                                                    let _ = crate::telemetry::log_broken_sidewalk(
+                                                        lat, lon,
+                                                    )
+                                                    .await;
+                                                }
+                                                _ => {
+                                                    println!("[Rust-CIVIC] Negative obstacle detected but no GPS fix available; skipping civic report rather than filing a fake location.");
                                                 }
                                             }
+                                        }
 
-                                            if should_log_quant {
-                                                let quant_mode = crate::energy::manage_quantization(battery as f32, Arc::clone(&xai_clone)).await;
-                                                if quant_mode == "INT8" {
-                                                    println!("[Rust-ENERGY] Battery low ({}%). Triggered INT8 quantization.", battery);
-                                                    action_response = "ACTION: THROTTLE\n".to_string();
-                                                }
-                                            } else if battery < crate::energy::LOW_BATTERY_QUANTIZE_PCT as f64 {
-                                                action_response = "ACTION: THROTTLE\n".to_string();
-                                            }
-
-                                            // Safety-critical SOS / thermal throttle must NOT be suppressed by privacy mode.
-                                            if confidence < 0.30 {
-                                                println!("[Rust-SOS] Confidence critical ({}). Sending SOS_DISPATCH", confidence);
-                                                action_response = "ACTION: SOS_DISPATCH\n".to_string();
-                                            } else if thermal >= 85.0 || thermal_status >= 3 {
-                                                println!("[Rust-WARNING] Thermal overload ({}C, status={}). Sending THROTTLE", thermal, thermal_status);
-                                                action_response = "ACTION: THROTTLE\n".to_string();
-                                            } else if privacy_mode {
-                                                println!("[Rust-PRIVACY] Governance locked. Sending PRIVACY_LOCKDOWN");
-                                                action_response = "ACTION: PRIVACY_LOCKDOWN\n".to_string();
-                                            }
-
-                                            let hazard_type = json.get("hazard_type").and_then(|v| v.as_str()).unwrap_or("");
-                                            if hazard_type.starts_with("Negative Obstacle") {
-                                                match (
-                                                    json.get("latitude").and_then(|v| v.as_f64()).filter(|v| v.is_finite() && (-90.0..=90.0).contains(v)),
-                                                    json.get("longitude").and_then(|v| v.as_f64()).filter(|v| v.is_finite() && (-180.0..=180.0).contains(v)),
-                                                ) {
-                                                    (Some(lat), Some(lon)) => {
-                                                        println!("[Rust-CIVIC] Negative obstacle detected. Logging to civic report.");
-                                                        let _ = crate::telemetry::log_broken_sidewalk(lat, lon).await;
-                                                    }
-                                                    _ => {
-                                                        println!("[Rust-CIVIC] Negative obstacle detected but no GPS fix available; skipping civic report rather than filing a fake location.");
-                                                    }
-                                                }
-                                            }
-
-                                            if let Err(e) = write_half.write_all(action_response.as_bytes()).await {
-                                                println!("[Rust-IPC] Write failed: {}", e);
-                                                break;
-                                            }
-
+                                        if let Err(e) =
+                                            write_half.write_all(action_response.as_bytes()).await
+                                        {
+                                            println!("[Rust-IPC] Write failed: {}", e);
+                                            break;
                                         }
                                     }
-                                    Ok(Ok(_)) => { break; }
-                                    Ok(Err(e)) => {
-                                        println!("[Rust-IPC] Read error from {}: {}", addr, e);
-                                        break;
-                                    }
-                                    Err(_) => {
-                                        println!("[Rust-CRITICAL] Process stall detected! Timeout waiting for heartbeat.");
-                                        break;
-                                    }
+                                }
+                                Ok(Ok(_)) => {
+                                    break;
+                                }
+                                Ok(Err(e)) => {
+                                    println!("[Rust-IPC] Read error from {}: {}", addr, e);
+                                    break;
+                                }
+                                Err(_) => {
+                                    println!("[Rust-CRITICAL] Process stall detected! Timeout waiting for heartbeat.");
+                                    break;
                                 }
                             }
-                        });
-                    }
-                    Err(e) => println!("[Rust-IPC] Failed to accept connection: {}", e),
+                        }
+                    });
                 }
+                Err(e) => println!("[Rust-IPC] Failed to accept connection: {}", e),
             }
+        }
     }
 }
 
 // Feature 7: Neural Interface P300 Hooks (authenticated with AUTH <IPC_SECRET>|<payload>)
 async fn muse_eeg_listener(secret: String, port: u16) {
     let bind_addr = format!("127.0.0.1:{}", port);
-    println!("[Rust-EEG] Starting authenticated Muse EEG Neural Interface Listener on UDP {}...", bind_addr);
+    println!(
+        "[Rust-EEG] Starting authenticated Muse EEG Neural Interface Listener on UDP {}...",
+        bind_addr
+    );
     match tokio::net::UdpSocket::bind(&bind_addr).await {
         Ok(socket) => {
             let mut buf = [0u8; 2048];
@@ -442,11 +560,17 @@ async fn muse_eeg_listener(secret: String, port: u16) {
                 if let Ok((len, addr)) = socket.recv_from(&mut buf).await {
                     if let Ok(msg) = std::str::from_utf8(&buf[..len]) {
                         let Some(payload) = verify_udp_auth(msg, &secret) else {
-                            println!("[Rust-EEG] Dropped unauthenticated UDP packet from {}.", addr);
+                            println!(
+                                "[Rust-EEG] Dropped unauthenticated UDP packet from {}.",
+                                addr
+                            );
                             continue;
                         };
                         if payload.contains("P300_PANIC_SPIKE") {
-                            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+                            let now = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs();
                             let last = LAST_EEG_SOS_DISPATCH.load(Ordering::Relaxed);
                             if now.saturating_sub(last) < 60 && last != 0 {
                                 println!("[Rust-EEG] Panic spike detected, but SOS recently dispatched for this. Suppressing duplicate webhook.");
@@ -474,14 +598,27 @@ async fn muse_eeg_listener(secret: String, port: u16) {
 }
 
 // Feature 110: System Latency Watchdog
-async fn latency_watchdog(thermal_load: f32, thermal_status: u8, xai_buffer: Arc<Mutex<XAIBuffer>>) {
+async fn latency_watchdog(
+    thermal_load: f32,
+    thermal_status: u8,
+    xai_buffer: Arc<Mutex<XAIBuffer>>,
+) {
     if thermal_load >= 85.0 || thermal_status >= 3 {
-        println!("[Rust-WARNING] Thermal Overload ({}C, status={}). Throttling C++ Camera Resolution.", thermal_load, thermal_status);
+        println!(
+            "[Rust-WARNING] Thermal Overload ({}C, status={}). Throttling C++ Camera Resolution.",
+            thermal_load, thermal_status
+        );
         xai_buffer.lock().await.log_decision(DecisionLog {
-            timestamp: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
+            timestamp: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
             subsystem: "LatencyWatchdog".to_string(),
             action: "Throttle Camera Resolution".to_string(),
-            reason: format!("Thermal load exceeded safety limit ({}C, status={})", thermal_load, thermal_status),
+            reason: format!(
+                "Thermal load exceeded safety limit ({}C, status={})",
+                thermal_load, thermal_status
+            ),
         });
     }
 }
@@ -489,19 +626,28 @@ async fn latency_watchdog(thermal_load: f32, thermal_status: u8, xai_buffer: Arc
 // Feature 107: Guardian Angel Protocol
 async fn guardian_angel(confidence: f32) {
     if confidence < 0.30 {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         let last = LAST_SOS_DISPATCH.load(Ordering::Relaxed);
         if now.saturating_sub(last) < 60 && last != 0 {
             println!("[Rust-SOS] Confidence critical ({}%), but SOS recently dispatched. Suppressing duplicate webhook.", confidence * 100.0);
             return;
         }
         LAST_SOS_DISPATCH.store(now, Ordering::Relaxed);
-        
-        println!("[Rust-SOS] System Confidence critically low ({}%). Triggering webhook to human guide.", confidence);
+
+        println!(
+            "[Rust-SOS] System Confidence critically low ({}%). Triggering webhook to human guide.",
+            confidence
+        );
         let uid = user_id();
         tokio::spawn(dispatch_sos_webhook(
             "AI_CONFIDENCE_CRITICAL",
-            format!("EMERGENCY SOS: BlindAssistant User in distress! Confidence critical: {:.1}%", confidence * 100.0),
+            format!(
+                "EMERGENCY SOS: BlindAssistant User in distress! Confidence critical: {:.1}%",
+                confidence * 100.0
+            ),
             serde_json::json!({
                 "alert_type": "AI_CONFIDENCE_CRITICAL",
                 "confidence_score": confidence,
@@ -528,7 +674,11 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    if twilio_config().is_none() && std::env::var("DASHBOARD_API_KEY").unwrap_or_default().is_empty() {
+    if twilio_config().is_none()
+        && std::env::var("DASHBOARD_API_KEY")
+            .unwrap_or_default()
+            .is_empty()
+    {
         eprintln!("[Rust-WARN] Neither complete Twilio credentials (SID/AUTH_TOKEN/FROM/EMERGENCY_CONTACT_NUMBER) nor DASHBOARD_API_KEY is set. SOS webhooks will fail and fall back to local UDP audio cue.");
     }
     let ipc_port = env_u16("RUST_IPC_PORT", 9000);
@@ -552,7 +702,12 @@ async fn main() {
     }));
     let telemetry_state_clone = Arc::clone(&telemetry_state);
 
-    tokio::spawn(heartbeat_monitor(xai_buffer_clone, telemetry_state_clone, ipc_secret.clone(), ipc_port));
+    tokio::spawn(heartbeat_monitor(
+        xai_buffer_clone,
+        telemetry_state_clone,
+        ipc_secret.clone(),
+        ipc_port,
+    ));
     tokio::spawn(muse_eeg_listener(ipc_secret, eeg_port));
     tokio::spawn(telemetry::start_braille_gatt_server());
 
@@ -566,12 +721,31 @@ async fn main() {
 
         let current_state = {
             let s = telemetry_state.lock().await;
-            (s.has_telemetry, s.battery, s.thermal, s.thermal_status, s.confidence, s.variance,
-             s.ambient_light, s.has_ambient_light, s.motion_state.clone(), s.has_variance)
+            (
+                s.has_telemetry,
+                s.battery,
+                s.thermal,
+                s.thermal_status,
+                s.confidence,
+                s.variance,
+                s.ambient_light,
+                s.has_ambient_light,
+                s.motion_state.clone(),
+                s.has_variance,
+            )
         };
-        let (has_telemetry, current_battery, current_thermal, current_thermal_status,
-             current_confidence, current_variance, current_light, has_ambient_light,
-             current_motion, have_variance) = current_state;
+        let (
+            has_telemetry,
+            current_battery,
+            current_thermal,
+            current_thermal_status,
+            current_confidence,
+            current_variance,
+            current_light,
+            has_ambient_light,
+            current_motion,
+            have_variance,
+        ) = current_state;
 
         if !has_telemetry {
             println!("[Rust-POLL] Waiting for first authenticated heartbeat from orchestrator...");
@@ -580,7 +754,10 @@ async fn main() {
         }
 
         if have_variance {
-            println!("[Rust-POLL] Motion state: {} (accel variance {:.4})", current_motion, current_variance);
+            println!(
+                "[Rust-POLL] Motion state: {} (accel variance {:.4})",
+                current_motion, current_variance
+            );
             if variance_history.len() >= 5 {
                 variance_history.remove(0);
             }
@@ -596,7 +773,10 @@ async fn main() {
 
         {
             let mut bb = blackbox.lock().await;
-            let now_ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+            let now_ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
             bb.log_telemetry(TelemetryFrame {
                 timestamp: now_ts,
                 camera_fps: 0,
@@ -624,7 +804,9 @@ async fn main() {
         let cam2 = current_confidence > 0.6;
         let cam3 = false;
         if sanity::arbitrate_camera_swarm(cam1, cam2, cam3) {
-            println!("[Rust-BFT] (single-camera placeholder — not an independent multi-camera vote yet)");
+            println!(
+                "[Rust-BFT] (single-camera placeholder — not an independent multi-camera vote yet)"
+            );
         }
 
         // Quantization transitions are edge-triggered on the heartbeat path to avoid flooding XAI logs.
@@ -657,9 +839,15 @@ mod tests {
 
     #[tokio::test]
     async fn test_udp_auth_and_sanity() {
-        assert_eq!(verify_udp_auth("AUTH secret123|P300_PANIC_SPIKE", "secret123"), Some("P300_PANIC_SPIKE"));
+        assert_eq!(
+            verify_udp_auth("AUTH secret123|P300_PANIC_SPIKE", "secret123"),
+            Some("P300_PANIC_SPIKE")
+        );
         assert_eq!(verify_udp_auth("P300_PANIC_SPIKE", "secret123"), None);
-        assert_eq!(verify_udp_auth("AUTH wrong|P300_PANIC_SPIKE", "secret123"), None);
+        assert_eq!(
+            verify_udp_auth("AUTH wrong|P300_PANIC_SPIKE", "secret123"),
+            None
+        );
         assert!(crate::sanity::vet_yolo_inference(1.0, 2.0, 0.5));
         assert!(!crate::sanity::vet_yolo_inference(1.0, f32::NAN, 0.5));
         assert!(!crate::sanity::vet_yolo_inference(1.0, 2.0, 0.0));

@@ -126,7 +126,8 @@ class BridgeStatus {
     if (m.isEmpty || m['error'] != null) return false;
     return switch (key) {
       'camera' => (m['alive'] == true) || ((m['frames'] is num) && (m['frames'] as num) > 0),
-      'imu' => (m['samples'] is num) && (m['samples'] as num) > 0,
+      'imu' => ((m['samples'] is num) && (m['samples'] as num) > 0) ||
+          ((m['batches'] is num) && (m['batches'] as num) > 0),
       'gps' => (m['fixes'] is num) && (m['fixes'] as num) > 0,
       'audio' => (m['packets'] is num) && (m['packets'] as num) > 0,
       _ => true,
