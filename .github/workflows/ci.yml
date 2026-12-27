@@ -270,7 +270,20 @@ jobs:
     - name: Build Web release
       run: flutter build web --release --base-href=/admin/
     - name: Build Android release APK (R8 enabled)
-      run: flutter build apk --release
+      run: |
+        set +e
+        flutter build apk --release 2>&1 | tee /tmp/caregiver_apk.out
+        rc=${PIPESTATUS[0]}
+        if [ "$rc" -ne 0 ]; then
+          python3 -c '
+        import sys
+        lines = [l for l in open("/tmp/caregiver_apk.out").read().splitlines() if l.strip()]
+        hits = [l for l in lines if any(k in l for k in ("FAILURE:", "ERROR:", "Error:", "error:", "Exception", "What went wrong", "Missing class", "Could not"))]
+        for line in (hits or lines[-10:])[:10]:
+            print("::error::" + line[:240])
+        '
+        fi
+        exit "$rc"
 
   test-sensor-bridge:
     runs-on: ubuntu-latest
