@@ -49,13 +49,17 @@ DEPTH_RELATIVE = "relative"   # depth model only: direction is real, range does 
 OBJECT_TTL_MS = 1500.0
 
 
+def _is_finite_num(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
+
+
 def _bearing_deg(lateral_m: float, depth_m: float) -> "float | None":
     """Bearing from straight ahead, degrees, positive to the right.
 
     Needs both components. Returns None rather than 0.0 when it cannot be computed, because 0.0 is
     a claim of "directly ahead" and that is a claim about a hazard.
     """
-    if not isinstance(lateral_m, (int, float)) or not isinstance(depth_m, (int, float)):
+    if not (_is_finite_num(lateral_m) and _is_finite_num(depth_m)):
         return None
     if depth_m <= 0.0 and lateral_m == 0.0:
         return None
@@ -77,19 +81,20 @@ def object_from_detection(det: dict, *, frame_id: int | None = None) -> dict:
     kind = _depth_kind(det)
     depth = det.get("depth_m")
     lateral = det.get("lateral_m")
-    metric = kind in (DEPTH_MEASURED, DEPTH_ASSUMED) and isinstance(depth, (int, float))
+    metric = kind in (DEPTH_MEASURED, DEPTH_ASSUMED) and _is_finite_num(depth) and float(depth) >= 0.0
 
     vel = det.get("velocity") or ()
     closing = None
-    if isinstance(vel, (list, tuple)) and len(vel) >= 3 and isinstance(vel[2], (int, float)):
+    if isinstance(vel, (list, tuple)) and len(vel) >= 3 and _is_finite_num(vel[2]):
         # C++ reports velocityZ < 0 for closing; report a POSITIVE closing speed, matching the
         # sign convention main.py already negates into for the Julia dispatch.
         closing = round(-float(vel[2]), 2)
 
+    conf_raw = det.get("confidence", 0.0)
     out = {
         "object_id": det.get("track_id"),
         "object_class": det.get("label", "unknown"),
-        "confidence": round(float(det.get("confidence", 0.0)), 3),
+        "confidence": round(float(conf_raw), 3) if _is_finite_num(conf_raw) else 0.0,
         "threat_level": int(det.get("hazard_level", 0) or 0),
         "depth_confidence": kind,
         # Bearing is the one geometric fact available for every object with a lateral offset,
@@ -99,9 +104,10 @@ def object_from_detection(det: dict, *, frame_id: int | None = None) -> dict:
     }
 
     if metric:
-        out["relative_x_m"] = round(float(lateral), 2) if isinstance(lateral, (int, float)) else None
+        lat_val = float(lateral) if _is_finite_num(lateral) else None
+        out["relative_x_m"] = round(lat_val, 2) if lat_val is not None else None
         out["relative_z_m"] = round(float(depth), 2)
-        out["distance_m"] = round(math.hypot(float(lateral or 0.0), float(depth)), 2)
+        out["distance_m"] = round(math.hypot(lat_val or 0.0, float(depth)), 2)
     else:
         # A relative-depth obstacle is a DIRECTION, not a point. Emitting a plausible-looking
         # metre value here is exactly the fabrication this module exists to avoid.
@@ -112,7 +118,7 @@ def object_from_detection(det: dict, *, frame_id: int | None = None) -> dict:
     if closing is not None:
         out["closing_speed_mps"] = closing
     ttc = det.get("ttc_s")
-    if isinstance(ttc, (int, float)) and ttc > 0:
+    if _is_finite_num(ttc) and float(ttc) > 0:
         out["ttc_s"] = round(float(ttc), 2)
     name = det.get("person_name")
     if name:
@@ -154,8 +160,8 @@ def build_spatial_state(
             # None, not 0.0. A heading of zero rotates the operator's entire scene to "facing due
             # north" on a device that never said so.
             "heading_deg": (round(float(heading_deg), 1)
-                            if isinstance(heading_deg, (int, float)) else None),
-            "heading_source": "device" if isinstance(heading_deg, (int, float)) else None,
+                            if _is_finite_num(heading_deg) else None),
+            "heading_source": "device" if _is_finite_num(heading_deg) else None,
             "latitude": (gps or {}).get("latitude"),
             "longitude": (gps or {}).get("longitude"),
             "position_accuracy_m": (gps or {}).get("accuracy_m"),

@@ -41,10 +41,9 @@ if not exist "%BLIND_ASSISTANT_SOURCE_DIR%\blind_vision.cpp" (
 if not exist "%OPENCV_INCLUDE_DIR%\opencv2\opencv.hpp" (
     echo [FAIL] OpenCV headers not found: %OPENCV_INCLUDE_DIR%\opencv2\opencv.hpp
     echo.
-    echo        The repo's own opencv\ directory currently contains only license files --
-    echo        the SDK itself is not committed. Download the OpenCV Windows release and
-    echo        extract it so that opencv\build\ sits at the repo root, or point
-    echo        OPENCV_INCLUDE_DIR / OPENCV_LIB_DIR at an existing install:
+    echo        The OpenCV Windows SDK is not committed to git. Download OpenCV 4.12.0 Windows
+    echo        and extract it so native\opencv\build\ exists, or point OPENCV_INCLUDE_DIR /
+    echo        OPENCV_LIB_DIR at an existing install:
     echo.
     echo            set OPENCV_INCLUDE_DIR=C:\path\to\opencv\build\include
     echo            set OPENCV_LIB_DIR=C:\path\to\opencv\build\x64\vc16\lib

@@ -76,10 +76,10 @@ def test_temporal_consistency_monitor_accepts_single_argument(orchestrator):
 
 
 def test_temporal_consistency_monitor_vetoes_teleportation(orchestrator):
-    """A tag reappearing within the 50 ms window is a tracker hallucination and must be dropped."""
+    """Stationary objects observed at >20 fps (<50 ms apart) must remain valid; blanks are dropped."""
     orch, _, _ = orchestrator
+    assert orch.temporal_consistency_monitor(["bus", ""]) == ["bus"]
     assert orch.temporal_consistency_monitor(["bus"]) == ["bus"]
-    assert orch.temporal_consistency_monitor(["bus"]) == []
 
 
 def test_evaluate_and_log_scene_accepts_call_site_signature(orchestrator):

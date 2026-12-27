@@ -29,7 +29,9 @@ and plays what this sends; only real hardware running the actual Kotlin code can
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import logging
+import queue
 import socket
 import struct
 import threading
@@ -78,16 +80,27 @@ class PhoneAudioClient:
                 logger.warning(f"[PhoneAudio] {ENV_PORT} is not an integer; using {DEFAULT_PORT}.")
                 self.port = DEFAULT_PORT
         if shared_secret is not None:
-            self.shared_secret = shared_secret
+            self.shared_secret = shared_secret.strip() or None
         else:
             env_secret = os.environ.get("PHONE_BRIDGE_SECRET") or os.environ.get("WIRELESS_SHARED_SECRET")
             self.shared_secret = env_secret.strip() if env_secret and env_secret.strip() else None
         self._sock: "socket.socket | None" = None
         self._verified = False
         self._lock = threading.Lock()
+        self._cancel_pending = threading.Event()
+        self._cancel_sock_lock = threading.Lock()
         self.clips_delivered = 0
         self.clips_failed = 0
         self.last_error: "str | None" = None
+
+    def _is_loopback(self) -> bool:
+        h = self.host.strip().lower()
+        if h in ("localhost", "127.0.0.1", "::1"):
+            return True
+        try:
+            return ipaddress.ip_address(h).is_loopback
+        except ValueError:
+            return False
 
     @property
     def is_connected(self) -> bool:
@@ -207,17 +220,25 @@ class PhoneAudioClient:
         }
 
     def cancel_playback(self) -> bool:
-        """Send an immediate barge-in cancellation control frame if already connected."""
-        with self._lock:
-            if self._sock is None:
-                return False
+        """Non-blocking barge-in cancellation so emergency alerts never stall the event loop."""
+        self._cancel_pending.set()
+        if self._lock.acquire(blocking=False):
             try:
-                self._sock.sendall(struct.pack(">BI", FORMAT_CANCEL, 0))
-                return True
-            except OSError as e:
-                self.last_error = f"{type(e).__name__}: {e}"
-                self._close()
-                return False
+                if self._sock is None:
+                    return False
+                try:
+                    self._sock.sendall(struct.pack(">BI", FORMAT_CANCEL, 0))
+                    self._cancel_pending.clear()
+                    return True
+                except OSError as e:
+                    self.last_error = f"{type(e).__name__}: {e}"
+                    self._close()
+                    return False
+            finally:
+                self._lock.release()
+        # _speech_thread currently holds _lock inside send_clip(); it will check _cancel_pending
+        # immediately before/after writing and emit FORMAT_CANCEL without blocking the caller.
+        return True
 
     def send_clip(self, audio_bytes: bytes, fmt: int) -> bool:
         """Send one complete clip. Rejects unknown formats and clips exceeding MAX_CLIP_BYTES."""
@@ -237,6 +258,9 @@ class PhoneAudioClient:
             for attempt in (1, 2):  # one retry after a fresh connect, not an unbounded loop
                 try:
                     sock = self._ensure_connected()
+                    if self._cancel_pending.is_set():
+                        self._cancel_pending.clear()
+                        sock.sendall(struct.pack(">BI", FORMAT_CANCEL, 0))
                     sock.sendall(header + audio_bytes)
                     self.clips_delivered += 1
                     self.last_error = None
@@ -256,6 +280,12 @@ class PhoneAudioClient:
     def _ensure_connected(self) -> socket.socket:
         if self._sock is not None:
             return self._sock
+        # Fail closed on non-loopback wireless targets without a shared secret.
+        if not self._is_loopback() and not self.shared_secret:
+            raise ConnectionError(
+                f"Refusing unauthenticated remote phone-audio connection to {self.host}:{self.port}; "
+                "set WIRELESS_SHARED_SECRET / PHONE_BRIDGE_SECRET."
+            )
         sock = socket.create_connection((self.host, self.port), timeout=CONNECT_TIMEOUT_S)
         sock.settimeout(SEND_TIMEOUT_S)
         try:

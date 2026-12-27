@@ -15,8 +15,6 @@
 
 namespace py = pybind11;
 
-extern std::string GetModelsDir();
-
 class BlindVisionWrapper {
     HybridVisionEngine engine;
     KalmanTracker tracker;
@@ -96,15 +94,9 @@ public:
 
                 bool needEncode = false;
                 if (m_privacyMode) {
-                    for (const auto& obs : tracked_obs) {
-                        if (obs.label == "Person Ahead" || obs.label == "person") {
-                            cv::Rect safeFace = obs.bbox & cv::Rect(0, 0, frame.cols, frame.rows);
-                            if (safeFace.area() > 0) {
-                                cv::GaussianBlur(frame(safeFace), frame(safeFace), cv::Size(51, 51), 0);
-                                needEncode = true;
-                            }
-                        }
-                    }
+                    // Person bounding boxes are already blurred inside HybridVisionEngine::DetectFrame.
+                    // Run Haar cascade only to catch any faces missed by YOLO.
+                    needEncode = true;
                     if (!faceCascade.empty()) {
                         std::vector<cv::Rect> faces;
                         cv::Mat gray;

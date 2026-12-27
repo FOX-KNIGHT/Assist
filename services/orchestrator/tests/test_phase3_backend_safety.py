@@ -140,12 +140,12 @@ def test_indoor_layout_geometry_turns_and_routing_gates():
 
     router = RoutingEngine()
     # Out-of-radius NMEA fix (~1,270 km away) must NOT snap onto New Delhi floor plan
-    far_nmea = "$GNGGA,123519,2014.8680,N,08548.0660,E,4,08,0.9,545.4,M,46.9,M,,*47"
+    far_nmea = "$GNGGA,123519,2014.8680,N,08548.0660,E,4,08,0.9,545.4,M,46.9,M,,*5E"
     out = router.get_route(far_nmea, "kitchen")
     assert "outside mapped floor plan radius" in out.lower()
 
     # Low quality / no-fix GGA must be refused
-    nofix = "$GNGGA,123519,2836.8340,N,07712.5400,E,0,00,99.9,545.4,M,46.9,M,,*47"
+    nofix = "$GNGGA,123519,2836.8340,N,07712.5400,E,0,00,99.9,545.4,M,46.9,M,,*60"
     assert "no gps fix" in router.get_route(nofix, "kitchen").lower()
 
     # Stair caution must be retained even on landmark route

@@ -46,8 +46,18 @@ impl BlackBox {
     // rather than clobbering one shared file; main.rs also now gates calls with a cooldown so a
     // sustained low-confidence period produces one dump at the onset, not one every 5 seconds.
     pub async fn trigger_crash_dump(&self, reason: &str) -> std::io::Result<String> {
-        let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-        let filename = format!("crash_dump_{}_{}.json", reason.to_lowercase(), timestamp);
+        let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let dir = std::env::var("GOVERNANCE_LOG_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| ".".to_string());
+        std::fs::create_dir_all(&dir)?;
+        let safe_reason: String = reason
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+            .collect();
+        let filename = format!("{}/crash_dump_{}_{}.json", dir.trim_end_matches('/'), safe_reason, timestamp);
         println!("[RUST BLACKBOX] CRASH DETECTED: {}. Dumping telemetry asynchronously...", reason);
         let mut file = File::create(&filename).await?;
         

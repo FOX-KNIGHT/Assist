@@ -52,14 +52,15 @@ MAX_EMB: int      = 5        # embeddings kept per person (oldest dropped)
 def _unit(v) -> np.ndarray:
     """L2-normalise to a float32 unit vector. FACE-03.
 
-    A zero vector is returned unchanged rather than producing NaN: NaN would
-    propagate into every score in the matrix and turn one bad row into a
-    gallery-wide failure, where a zero row simply never matches anything.
+    Zero or non-finite vectors are returned as zeros so NaN/Inf never poison
+    gallery cosine similarity scores or crash JSON serialization.
     """
     a = np.asarray(v, dtype=np.float32)
+    if not np.all(np.isfinite(a)):
+        return np.zeros_like(a)
     n = float(np.linalg.norm(a))
-    if n <= 1e-8:
-        return a
+    if not np.isfinite(n) or n <= 1e-8:
+        return np.zeros_like(a)
     return a / n
 
 
@@ -81,6 +82,7 @@ class Gallery:
         enroll_t: float = ENROLL_T,
     ):
         self._lock = threading.RLock()
+        self._save_lock = threading.Lock()
         self.people: dict[str, Person] = {}
         self.announce_t = announce_t
         self.enroll_t = enroll_t
@@ -143,13 +145,19 @@ class Gallery:
             return True
 
     def save(self, path: str | Path) -> None:
-        with self._lock:
-            data = {pid: asdict(p) for pid, p in self.people.items()}
-        target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex[:6]}.tmp")
-        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(target)
+        # Serialize snapshot + write + fsync + replace so older requests can never overwrite newer writes.
+        import os
+        with self._save_lock:
+            with self._lock:
+                data = {pid: asdict(p) for pid, p in self.people.items()}
+            target = Path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex[:6]}.tmp")
+            with tmp.open("w", encoding="utf-8") as fh:
+                fh.write(json.dumps(data, indent=2, ensure_ascii=False))
+                fh.flush()
+                os.fsync(fh.fileno())
+            tmp.replace(target)
 
     @classmethod
     def load(cls, path: str | Path, **kwargs) -> "Gallery":

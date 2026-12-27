@@ -1,0 +1,37 @@
+# Enforce consistent line endings across macOS, Linux, and Windows
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.sln text eol=crlf
+*.vcxproj text eol=crlf
+*.vcxproj.user text eol=crlf
+*.rc text eol=crlf
+*.manifest text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.svg binary
+*.onnx binary
+*.pt binary
+*.gguf binary
+*.so binary
+*.pyd binary
+*.dll binary
+*.exe binary
+*.lib binary
+*.pdb binary
+*.sqlite3 binary
+*.bin binary
+*.wav binary
+*.mp3 binary
+*.zip binary
+*.pdf binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary

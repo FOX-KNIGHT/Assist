@@ -143,7 +143,9 @@ behaviour on the receiving side.
 ```
 
 `thermal_status` values follow `PowerManager`: 0 NONE, 1 LIGHT, 2 MODERATE,
-3 SEVERE, 4 CRITICAL, 5 EMERGENCY, 6 SHUTDOWN.
+3 SEVERE, 4 CRITICAL, 5 EMERGENCY, 6 SHUTDOWN. On iOS,
+`ProcessInfo.thermalState` maps `.nominal -> 0`, `.fair -> 1`, `.serious -> 3`,
+`.critical -> 4` so the orchestrator's >= 3 throttle threshold matches both OSes.
 
 ### Type 6 — Session header
 
@@ -161,7 +163,7 @@ Top-level keys:
 |---|---|
 | `protocol` | version, endianness, header size, timestamp domain |
 | `session` | session UUID, wall-clock start (UTC ms + ISO), matching `elapsed_realtime_ns`, timezone |
-| `device` | manufacturer, model, Android release, SDK level, app version and build |
+| `device` | `platform` (`android` \| `ios`), `os_version`, manufacturer/model, app version and build (plus Android SDK level when on Android) |
 | `clock` | camera timestamp source, whether it matches the sensor clock, `realtime_minus_uptime_ns` |
 | `camera` | id, facing, orientation, hardware level, active / pre-correction / pixel array sizes, physical size in mm, available focal lengths, configured output |
 | `intrinsics` | `fx`, `fy`, `cx`, `cy`, `skew`, `derived`, `source`, `reference_frame` |
@@ -208,6 +210,35 @@ Position alone is not safe: camera packets are the first thing shed under
 backpressure, and a dropped frame would otherwise leave its metadata to be
 attached to the *next* frame. Wrong exposure and ISO silently bound to the wrong
 image is worse than no metadata at all.
+
+## Wireless authentication handshake (optional LAN mode)
+
+USB loopback (`adb forward` on Android, `iproxy` on iOS) binds `127.0.0.1` and
+skips auth. Binding a non-loopback interface (`0.0.0.0`) **fails closed** unless
+a shared secret (`WIRELESS_SHARED_SECRET`, min 16 chars, stored in iOS Keychain /
+Android app prefs) is configured.
+
+On wireless connect, before Type 6 is sent:
+1. Phone sends a challenge nonce (`[u32_le nonce_len][nonce_bytes]`, `1 <= nonce_len <= 1024`).
+2. Host replies with lowercase hex SHA-256 of `secret || nonce` (64 ASCII bytes).
+3. Phone verifies in constant time; on mismatch it closes the socket immediately.
+
+> **Security note:** Wireless mode uses plaintext TCP after authentication (no TLS).
+> Prefer USB (`adb forward` / `iproxy`) or a WireGuard VPN outside a trusted LAN.
+
+## Guidance audio return channel (TCP `:9001` ↔ laptop `:9101`)
+
+Independent TCP socket from the laptop (`phone_audio_client.py`) to the phone
+(`GuidanceAudioPlayer.kt` / `AudioPlaybackServer.swift`). When wireless mode is
+enabled on `:9001`, the same SHA-256 challenge/response runs before framing.
+
+Each clip frame:
+
+| offset | size | type | field |
+|---|---|---|---|
+| 0 | 1 | u8 | `format`: `0` = WAV, `1` = MP3, `2` = CANCEL (stop current clip immediately) |
+| 1 | 4 | u32_le | `payload_length` (`0` required for `CANCEL`; max rejected on overflow) |
+| 5 | `payload_length` | bytes | audio container bytes |
 
 ## Ordering and delivery
 

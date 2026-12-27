@@ -27,13 +27,15 @@ if errorlevel 1 (
 :: service.py calls load_dotenv(), which walks up and finds the repo-root .env, so
 :: IPC_SECRET and FACE_GALLERY_PATH resolve without this script exporting anything.
 if not exist "%~dp0..\..\.env" (
-    echo [FACE_SVC] [warn] No .env at the repo root. service.py will start with an empty
-    echo            IPC_SECRET; requests from the orchestrator will not authenticate.
+    echo [FACE_SVC] [warn] No .env at the repo root. service.py will ABORT on startup
+    echo            if IPC_SECRET is unset or insecure.
 )
 
-echo [FACE_SVC] Starting face recognition sidecar on :8001...
+if not defined FACE_REC_HOST set "FACE_REC_HOST=127.0.0.1"
+if not defined FACE_REC_PORT set "FACE_REC_PORT=8001"
+echo [FACE_SVC] Starting face recognition sidecar on %FACE_REC_HOST%:%FACE_REC_PORT%...
 echo [FACE_SVC] First run in a fresh checkout needs `uv sync` here first.
-uv run uvicorn service:app --host 0.0.0.0 --port 8001
+uv run uvicorn service:app --host %FACE_REC_HOST% --port %FACE_REC_PORT%
 if errorlevel 1 (
     echo.
     echo [FACE_SVC] [FAIL] Service exited non-zero. If this was a missing-dependency error,

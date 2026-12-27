@@ -35,6 +35,7 @@ are both immediately actionable and honestly within what the sensors support.
 output, something is leaking telemetry into the ear again.
 """
 
+import math
 import re
 
 # Lateral offset bands, in metres, for turning a measurement into a word. The listener never
@@ -76,6 +77,10 @@ def _with_article(label: str) -> str:
     return ("an " if key[0] in _VOWELS else "a ") + key
 
 
+def _is_finite(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
+
+
 def _hazard_rank(det: dict) -> tuple:
     """Sort key: worst threat first, then nearest.
 
@@ -83,9 +88,8 @@ def _hazard_rank(det: dict) -> tuple:
     noise the user learns to talk over, and by the time the third is spoken the first has moved.
     """
     depth = det.get("depth_m")
-    # Unknown distance sorts as far away rather than as zero — a missing depth must not
-    # promote something to the most urgent thing in the scene.
-    depth_key = depth if isinstance(depth, (int, float)) else 9e9
+    # Unknown or non-finite distance sorts as far away rather than as zero.
+    depth_key = float(depth) if _is_finite(depth) else 9e9
     return (-int(det.get("hazard_level", 0) or 0), depth_key)
 
 
@@ -93,7 +97,7 @@ def _side_of(det: dict) -> str:
     """'left', 'right' or 'ahead', from the lateral offset. Positive lateral_m is to the right
     (KinematicsEngine.cpp:36-37)."""
     lat = det.get("lateral_m")
-    if not isinstance(lat, (int, float)):
+    if not _is_finite(lat):
         return "ahead"
     if abs(lat) < _LATERAL_SIDESTEP_M:
         return "ahead"
@@ -110,7 +114,7 @@ def _proximity_word(det: dict) -> str:
     if det.get("depth_is_relative"):
         return ""
     depth = det.get("depth_m")
-    if not isinstance(depth, (int, float)):
+    if not _is_finite(depth):
         return ""
     if depth <= _DEPTH_IMMEDIATE_M:
         return "just ahead"
@@ -132,7 +136,7 @@ def _clearer_side(detections: list, subject: dict) -> str:
         if det is subject:
             continue
         lat = det.get("lateral_m")
-        if not isinstance(lat, (int, float)):
+        if not _is_finite(lat):
             continue
         if lat < 0:
             left += 1

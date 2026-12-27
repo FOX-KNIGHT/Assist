@@ -113,6 +113,9 @@ class RAGOrchestrator:
         self.semantic_search_available = False
         self._embed_dim = LexicalEmbeddingFunction.DIMENSIONS
         self._chroma_lock = threading.RLock()
+        self._temporal_lock = threading.RLock()
+        from concurrent.futures import ThreadPoolExecutor
+        self._write_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rag-write")
         self._collection_names: dict[str, str] = {}
         self._last_scene_sig: tuple | None = None
         self._last_scene_ts: float = 0.0
@@ -803,7 +806,7 @@ class RAGOrchestrator:
             except Exception as e:
                 print(f"[RAG] Async write error: {e}")
 
-        threading.Thread(target=write_task, daemon=True).start()
+        self._write_executor.submit(write_task)
 
     # --- Phase 3 Features ---
     
@@ -821,56 +824,54 @@ class RAGOrchestrator:
         embeddings = self._embed_documents(docs)
         kwargs = {"documents": docs, "metadatas": metas, "ids": ids}
         if embeddings: kwargs["embeddings"] = embeddings
-        
-        self.floor_plan_collection.add(**kwargs)
+
+        with self._chroma_lock:
+            self.floor_plan_collection.add(**kwargs)
         print(f"[RAG] Floor plan for '{building_name}' successfully embedded.")
 
     def localize_via_ocr(self, ocr_text: str, building_name: str) -> str:
         """Feature 85: OCR + RAG."""
         if not ocr_text:
             return "No text detected."
-            
+
         print(f"[RAG] Querying floor plan for '{building_name}' using OCR text: '{ocr_text}'")
         embeddings = self._embed_query(ocr_text)
         kwargs = {"query_texts": [ocr_text], "where": {"building": building_name}, "n_results": 1}
         if embeddings:
             kwargs["query_embeddings"] = [embeddings]
             del kwargs["query_texts"]
-            
-        results = self.floor_plan_collection.query(**kwargs)
-        
+
+        with self._chroma_lock:
+            results = self.floor_plan_collection.query(**kwargs)
+
         if results['documents'] and results['documents'][0]:
             doc_content = results['documents'][0][0]
             metadata = results['metadatas'][0][0]
             return f"Localized! You are near {metadata['name']}. Context: {doc_content}"
-            
+
         return "Could not localize based on that text."
 
     def temporal_consistency_monitor(self, current_tags: list, last_seen_tags: dict | None = None) -> list:
         """Feature 102: Temporal Consistency Monitor.
 
-        BUG-10 fix: main.py calls this with a single argument on every processed frame, but
-        `last_seen_tags` was a required parameter. That raised TypeError inside
-        process_video_frame — which has no guard at that point — killing the /ws/stream
-        connection on the very first frame. The monitor now owns its own state by default,
-        which is what the single-argument call site always assumed.
+        Only tracks monotonic observation timestamps and deduplicates blank tags;
+        stationary objects observed at 30+ fps (33 ms interval) are valid and must
+        never be vetoed simply because frame interval < 50 ms.
         """
+        import time as _time
         if last_seen_tags is None:
             if not hasattr(self, "_last_seen_tags"):
                 self._last_seen_tags = {}
             last_seen_tags = self._last_seen_tags
 
         valid_tags = []
-        current_time = datetime.now().timestamp()
-
-        for tag in current_tags:
-            if tag in last_seen_tags:
-                time_diff = current_time - last_seen_tags[tag]["time"]
-                if time_diff < 0.05:
-                    print(f"[RAG MONITOR] Vetoed tag '{tag}' due to rapid teleportation.")
+        now_mono = _time.monotonic()
+        with self._temporal_lock:
+            for tag in current_tags:
+                if not tag:
                     continue
-            last_seen_tags[tag] = {"time": current_time}
-            valid_tags.append(tag)
+                last_seen_tags[tag] = {"time": now_mono}
+                valid_tags.append(tag)
 
         return valid_tags
 

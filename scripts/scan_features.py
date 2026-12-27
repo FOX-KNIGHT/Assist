@@ -24,7 +24,7 @@ import re
 # (see BUG-12 in rag.py and GetModelsDir() in the C++ core).
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-SOURCE_EXTENSIONS = (".py", ".jl", ".rs", ".cpp", ".h", ".ts", ".tsx", ".dart", ".kt")
+SOURCE_EXTENSIONS = (".py", ".jl", ".rs", ".cpp", ".h", ".ts", ".tsx", ".dart", ".kt", ".swift")
 SKIP_DIRS = {".git", ".dart_tool", "venv", ".venv", "build", "node_modules", "__pycache__",
              "dist", "chroma_db", "opencv", "target", "models", "logs"}
 

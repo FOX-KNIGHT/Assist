@@ -1,8 +1,9 @@
-// VoiceGuidance.cpp - Windows SAPI 5 Audio Guidance Implementation
-// BlindAssistant VC++ - Assistive Vision & Navigation Platform
+// VoiceGuidance.cpp - Cross-platform Audio Guidance Implementation
+// Windows: SAPI 5 + waveOut; macOS: say + afplay; Linux: espeak-ng + aplay.
 
 #include "VoiceGuidance.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -12,18 +13,70 @@
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
 #else
-#include <cstdlib>
 #include <chrono>
+#include <codecvt>
+#include <cstdlib>
+#include <fcntl.h>
 #include <iostream>
-#include <unistd.h>
-#include <csignal>
+#include <locale>
+#include <spawn.h>
 #include <sys/wait.h>
+#include <unistd.h>
+extern char** environ;
 #endif
 
 #ifndef _WIN32
 static uint64_t GetTickCount64_Fallback() {
     auto now = std::chrono::steady_clock::now();
     return std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+}
+
+static std::string WideToUtf8(const std::wstring& input) {
+    std::string out;
+    out.reserve(input.size());
+    for (wchar_t ch : input) {
+        uint32_t cp = static_cast<uint32_t>(ch);
+        if (cp < 0x80) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+    return out;
+}
+
+static bool SpawnAndReap(const char* prog, std::vector<std::string> args, const std::string& unlinkAfter = "") {
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (auto& s : args) argv.push_back(s.data());
+    argv.push_back(nullptr);
+
+    pid_t pid = -1;
+    int rc = posix_spawnp(&pid, prog, nullptr, nullptr, argv.data(), environ);
+    if (rc != 0 || pid <= 0) {
+        if (!unlinkAfter.empty()) {
+            unlink(unlinkAfter.c_str());
+        }
+        return false;
+    }
+    std::thread([pid, unlinkAfter]() {
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        if (!unlinkAfter.empty()) {
+            unlink(unlinkAfter.c_str());
+        }
+    }).detach();
+    return true;
 }
 #endif
 
@@ -73,30 +126,19 @@ bool VoiceGuidance::Initialize() {
     hr = CoCreateInstance(CLSID_SpVoice, NULL, CLSCTX_ALL, IID_ISpVoice, (void**)&m_pVoice);
     if (SUCCEEDED(hr) && m_pVoice) {
         m_initialized = true;
-        SetSpeechRate(m_wpm); // Sync with UI default (160 WPM)
+        int sapiRate = (std::max)(-4, (std::min)(7, (m_wpm - 160) / 20));
+        m_pVoice->SetRate(sapiRate);
 
-        // BUG-77 fix: open the sonar-beep device once, here, instead of once per beep inside
-        // PlaySonarWarning. Format matches what that function has always written: 16-bit stereo
-        // PCM at 44.1kHz (block align 4, avg bytes/sec 44100*4).
         WAVEFORMATEX wfx = { WAVE_FORMAT_PCM, 2, 44100, 44100 * 4, 4, 16, 0 };
         if (waveOutOpen(&m_hWaveOut, WAVE_MAPPER, &wfx, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
-            // Deliberately not a hard failure: SAPI speech (the primary channel) is already up.
-            // PlaySonarWarning checks m_hWaveOut before using it and simply skips the earcon —
-            // same fail-cautious-but-keep-running pattern the rest of this codebase uses (e.g.
-            // TTSMixer.offline_engine on the Python side) rather than taking guidance offline
-            // entirely because one secondary output device didn't open.
             m_hWaveOut = nullptr;
         }
         return true;
     }
     return false;
 #else
+    // Do NOT override process-wide SIGCHLD; SpawnAndReap waits on each child explicitly.
     m_initialized = true;
-    // Deep-scan fix: SpeakAlert below fork()s a child per utterance instead of going through a
-    // shell (see that function for why). SIG_IGN on SIGCHLD tells the kernel to reap those
-    // children automatically as they exit, so a process meant to run for hours doesn't slowly
-    // accumulate zombie processes, one per spoken alert, for the rest of its uptime.
-    signal(SIGCHLD, SIG_IGN);
     return true;
 #endif
 }
@@ -112,50 +154,41 @@ void VoiceGuidance::SpeakAlert(const std::wstring& message, AlertPriority priori
     uint64_t now = GetTickCount64_Fallback();
 #endif
 
-    // Intelligent Human-Like Speech Gating:
-    // 1. Never repeatedly nag "Corridor clear ahead." once already spoken
     if (message == L"Corridor clear ahead." && m_lastSpokenMessage == L"Corridor clear ahead.") {
-        if ((now - m_lastSpeakTickCount) < 20000) { // Only remind once every 20 seconds if still clear
+        if ((now - m_lastSpeakTickCount) < 20000) {
             return;
         }
     }
 
-    // 2. Extract core semantic instruction (first sentence up to '.' or first 18 chars)
     size_t dotPos = message.find(L'.');
     std::wstring coreInstruction = (dotPos != std::wstring::npos) ? message.substr(0, dotPos) : message;
     size_t lastDotPos = m_lastSpokenMessage.find(L'.');
     std::wstring lastCoreInstruction = (lastDotPos != std::wstring::npos) ? m_lastSpokenMessage.substr(0, lastDotPos) : m_lastSpokenMessage;
 
-    // 3. If the core instruction is identical (e.g. "Take 2 steps Right"), don't nag every 2 seconds!
-    // Require 10 seconds before reminding the user of the exact same evasion instruction.
 #ifdef _WIN32
     ULONGLONG requiredCooldownMs = 3800;
 #else
     uint64_t requiredCooldownMs = 3800;
 #endif
     if (priority == AlertPriority::CRITICAL_EMERGENCY) {
-        requiredCooldownMs = 2200; // Emergency alert calm interval
+        requiredCooldownMs = 2200;
     } else if (coreInstruction == lastCoreInstruction && !coreInstruction.empty()) {
-        requiredCooldownMs = 10000; // 10-second calm window for same instruction
+        requiredCooldownMs = 10000;
     } else if (priority == AlertPriority::WARNING) {
-        requiredCooldownMs = 2800; // New warning state change
+        requiredCooldownMs = 2800;
     }
 
-    // Check if SAPI is currently in the middle of speaking a sentence
 #ifdef _WIN32
     SPVOICESTATUS status;
     bool isSpeaking = false;
     if (SUCCEEDED(m_pVoice->GetStatus(&status, NULL))) {
         isSpeaking = (status.dwRunningState == SPRS_IS_SPEAKING);
     }
-
-    // If currently speaking a sentence, DO NOT interrupt it unless this is a Level 4 EMERGENCY
     if (isSpeaking && priority != AlertPriority::CRITICAL_EMERGENCY) {
         return;
     }
 #endif
 
-    // If calm interval has not elapsed and it's not a higher emergency priority, stay silent
     if ((now - m_lastSpeakTickCount) < requiredCooldownMs && priority <= m_lastPriority) {
         return;
     }
@@ -173,54 +206,32 @@ void VoiceGuidance::SpeakAlert(const std::wstring& message, AlertPriority priori
         m_logHistory.erase(m_logHistory.begin());
     }
 
+    bool launched = false;
 #ifdef _WIN32
-    // Only purge SAPI queue immediately if this is an emergency preemption
     DWORD flags = SPF_ASYNC;
     if (priority == AlertPriority::CRITICAL_EMERGENCY) {
         flags |= SPF_PURGEBEFORESPEAK;
     }
-
-    m_pVoice->Speak(message.c_str(), flags, NULL);
+    launched = SUCCEEDED(m_pVoice->Speak(message.c_str(), flags, NULL));
 #else
-    // Fallback to espeak-ng on Linux.
-    // Deep-scan fix: this used to build a shell command string by concatenating the spoken text
-    // straight into it ("espeak-ng -s <rate> \"" + message + "\" &") and hand the whole thing to
-    // std::system(). Any message containing a double-quote, backtick, $(), ;, |, or & would at
-    // minimum break the command (truncated at the quote, nothing spoken) — and if any text this
-    // device ever speaks can be influenced by something other than this file's own hardcoded
-    // strings (a VLM description, a value relayed through the Python voice-query path, an object
-    // label from an upstream model), it is a real shell command injection into a process running
-    // on the assistive device itself. fork()+execlp() passes the text as a single argv element —
-    // no shell ever parses it, so there is nothing in the message that can be interpreted as
-    // shell syntax regardless of what characters it contains.
-    std::string narrowMessage;
-    narrowMessage.reserve(message.size());
-    for (wchar_t ch : message) {
-        narrowMessage.push_back((ch >= 0 && ch < 128) ? static_cast<char>(ch) : ' ');
-    }
-    pid_t pid = fork();
-    if (pid == 0) {
+    std::string utf8Message = WideToUtf8(message);
+    std::string rate = std::to_string(m_wpm);
 #ifdef __APPLE__
-        execlp("say", "say", "-r", std::to_string(m_wpm).c_str(), narrowMessage.c_str(), (char*)nullptr);
+    launched = SpawnAndReap("say", {"say", "-r", rate, "--", utf8Message});
 #else
-        execlp("espeak-ng", "espeak-ng", "-s", std::to_string(m_wpm).c_str(), narrowMessage.c_str(), (char*)nullptr);
+    launched = SpawnAndReap("espeak-ng", {"espeak-ng", "-s", rate, "--", utf8Message});
 #endif
-        _exit(127);
+#endif
+    if (launched) {
+        m_lastSpeakTickCount = now;
+        m_lastSpokenMessage = message;
+        m_lastPriority = priority;
     }
-    // Parent: intentionally don't wait, matching the original's non-blocking "&" behaviour —
-    // SpeakAlert must return immediately. Initialize() sets SIGCHLD to SIG_IGN so the child is
-    // reaped by the kernel without becoming a zombie, whether pid > 0 (fork succeeded) or the
-    // fork() call itself failed (pid < 0, nothing to reap).
-#endif
-    m_lastSpeakTickCount = now;
-    m_lastSpokenMessage = message;
-    m_lastPriority = priority;
 }
 
 void VoiceGuidance::PlaySonarWarning(float distanceMeters, float azimuthDeg) {
     if (m_muted || m_shuttingDown.load() || distanceMeters > 2.5f) return;
-    
-    // Throttle beeps to prevent thread spam
+
 #ifdef _WIN32
     ULONGLONG now = GetTickCount64();
     static std::atomic<ULONGLONG> lastBeepTime{0};
@@ -232,7 +243,6 @@ void VoiceGuidance::PlaySonarWarning(float distanceMeters, float azimuthDeg) {
     if (now - prev < 150) return;
     if (!lastBeepTime.compare_exchange_strong(prev, now)) return;
 
-    // Acoustic Sonar Earcon: pitch scales inversely with distance
     uint32_t freq = (uint32_t)(1000.0f + ((std::max)(0.0f, 2.0f - distanceMeters) * 800.0f));
     uint32_t dur = (distanceMeters < 1.0f) ? 120 : 60;
 
@@ -278,7 +288,6 @@ void VoiceGuidance::PlaySonarWarning(float distanceMeters, float azimuthDeg) {
 
         waveOutUnprepareHeader(m_hWaveOut, &header, sizeof(WAVEHDR));
 #else
-        // POSIX native PCM WAV synthesis + afplay (macOS) or aplay (Linux) via exec (no std::system).
         std::lock_guard<std::mutex> waveLock(m_waveOutMutex);
         if (m_shuttingDown.load()) return;
         float pan = (std::max)(-1.0f, (std::min)(1.0f, azimuthDeg / 90.0f));
@@ -290,9 +299,17 @@ void VoiceGuidance::PlaySonarWarning(float distanceMeters, float azimuthDeg) {
         uint32_t dataBytes = numSamples * 4;
         uint32_t riffSize = 36 + dataBytes;
 
-        std::string tmpPath = "/tmp/blind_sonar_" + std::to_string(getpid()) + ".wav";
-        std::ofstream wav(tmpPath, std::ios::binary);
-        if (!wav) return;
+        char tmpl[] = "/tmp/blind_sonar_XXXXXX.wav";
+        int fd = mkstemps(tmpl, 4);
+        if (fd < 0) return;
+        close(fd);
+        std::string tmpPath(tmpl);
+
+        std::ofstream wav(tmpPath, std::ios::binary | std::ios::trunc);
+        if (!wav) {
+            unlink(tmpPath.c_str());
+            return;
+        }
         auto writeU32 = [&](uint32_t v) { wav.write(reinterpret_cast<const char*>(&v), 4); };
         auto writeU16 = [&](uint16_t v) { wav.write(reinterpret_cast<const char*>(&v), 2); };
         wav.write("RIFF", 4); writeU32(riffSize); wav.write("WAVE", 4);
@@ -312,29 +329,24 @@ void VoiceGuidance::PlaySonarWarning(float distanceMeters, float azimuthDeg) {
         }
         wav.close();
 
-        pid_t pid = fork();
-        if (pid == 0) {
 #ifdef __APPLE__
-            execlp("afplay", "afplay", tmpPath.c_str(), (char*)nullptr);
+        SpawnAndReap("afplay", {"afplay", tmpPath}, tmpPath);
 #else
-            execlp("aplay", "aplay", "-q", tmpPath.c_str(), (char*)nullptr);
+        SpawnAndReap("aplay", {"aplay", "-q", tmpPath}, tmpPath);
 #endif
-            _exit(127);
-        } else if (pid > 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(dur + 20));
-        }
 #endif
     });
 }
 
 void VoiceGuidance::SetSpeechRate(int wpm) {
+    std::lock_guard<std::mutex> lock(m_mutex);
     m_wpm = (std::max)(120, (std::min)(300, wpm));
     if (m_initialized) {
 #ifdef _WIN32
         if (m_pVoice) {
-            // Map WPM [120..300] to SAPI rate [-4..+6]
+            // Map WPM [120..300] to SAPI rate [-2..+7] (clamped to [-4..+7])
             int sapiRate = (m_wpm - 160) / 20;
-            sapiRate = (std::max)(-4, (std::min)(8, sapiRate));
+            sapiRate = (std::max)(-4, (std::min)(7, sapiRate));
             m_pVoice->SetRate(sapiRate);
         }
 #endif

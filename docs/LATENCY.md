@@ -151,9 +151,9 @@ difference is the encoder's contribution. It has not been run.
 ## Re-measuring
 
 ```bash
-adb forward tcp:9000 tcp:9000
+adb forward tcp:9100 tcp:9000
 # start capture in the app, aim the phone at the laptop screen, hold it still
-python tools/latency.py auto --samples 200
+python apps/sensor_bridge/tools/latency.py auto --port 9100 --samples 200
 ```
 
 Use 200 or more samples before quoting a p99. For a reading that needs no bias

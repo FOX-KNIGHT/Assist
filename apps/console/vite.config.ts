@@ -5,11 +5,18 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
-    // BUG-17 fix: no port was configured, so the dev server came up on vite's default 5173 while
-    // README, docker-compose and main.py's CORS allowlist all assumed 3000. Every dashboard request
-    // was blocked by the browser's CORS preflight before it reached FastAPI. Pinned to 3000 to match
-    // the documented port map; main.py now allows both regardless.
     port: 3000,
-    strictPort: false,
+    strictPort: true,
+    proxy: {
+      '/api': {
+        target: process.env.VITE_PROXY_TARGET ?? 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+      '/ws': {
+        target: process.env.VITE_PROXY_TARGET ?? 'http://127.0.0.1:8000',
+        ws: true,
+        changeOrigin: true,
+      },
+    },
   },
 })

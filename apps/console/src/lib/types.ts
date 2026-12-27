@@ -1,5 +1,5 @@
 /**
- * Shapes the dashboard receives from python_engine/main.py.
+ * Shapes the dashboard receives from services/orchestrator/main.py.
  *
  * Everything the backend can omit is optional or nullable here, and the UI
  * renders an em dash for anything it has not actually been told. A seeded
@@ -32,6 +32,8 @@ export interface Detection {
   height: number;
   depth_m: number | null;
   hazard_level: number;
+  depth_is_relative?: boolean;
+  depth_is_trustworthy?: boolean;
 }
 
 export interface Telemetry {
@@ -39,6 +41,7 @@ export interface Telemetry {
   fps: number | null;
   latency: number | null;
   battery: number | null;
+  batterySource: 'phone' | 'laptop' | null;
   cognitiveLoad: number | null;
   frameAgeMs: number | null;
   visionSource: string | null;
@@ -65,6 +68,7 @@ export const EMPTY_TELEMETRY: Telemetry = {
   fps: null,
   latency: null,
   battery: null,
+  batterySource: null,
   cognitiveLoad: null,
   frameAgeMs: null,
   visionSource: null,

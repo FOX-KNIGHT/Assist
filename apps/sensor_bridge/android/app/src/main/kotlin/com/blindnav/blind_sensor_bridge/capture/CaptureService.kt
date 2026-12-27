@@ -31,11 +31,9 @@ class CaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                shutdown()
-                return START_NOT_STICKY
-            }
+        if (intent == null || intent.action == ACTION_STOP) {
+            shutdown()
+            return START_NOT_STICKY
         }
 
         try {
@@ -50,13 +48,14 @@ class CaptureService : Service() {
         acquireWakeLock()
 
         val config = CaptureConfig.fromMap(
-            @Suppress("UNCHECKED_CAST")
-            (intent?.getSerializableExtra(EXTRA_CONFIG) as? HashMap<String, Any?>)
+            @Suppress("UNCHECKED_CAST", "DEPRECATION")
+            (intent.getSerializableExtra(EXTRA_CONFIG) as? HashMap<String, Any?>)
         )
 
         return try {
             CaptureController.start(applicationContext, config)
-            START_STICKY
+            // START_NOT_STICKY avoids Android 14+ foreground-service restart crash on null intent.
+            START_NOT_STICKY
         } catch (e: Exception) {
             Log.e(TAG, "capture failed to start", e)
             shutdown()
@@ -173,9 +172,14 @@ class CaptureService : Service() {
         }
 
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, CaptureService::class.java).apply { action = ACTION_STOP }
-            )
+            try {
+                context.startService(
+                    Intent(context, CaptureService::class.java).apply { action = ACTION_STOP }
+                )
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "startService(ACTION_STOP) blocked while backgrounded; calling stop directly", e)
+                CaptureController.stop()
+            }
         }
     }
 }

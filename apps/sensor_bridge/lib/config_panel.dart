@@ -163,12 +163,12 @@ class ConfigPanel extends StatelessWidget {
             _SliderRow(
               label: 'ISO',
               value: settings.sensitivityIso
-                  .clamp(limits.minIso, limits.maxIso)
+                  .clamp(limits.minIso, math.max(limits.minIso, limits.maxIso))
                   .toDouble(),
               min: limits.minIso.toDouble(),
-              max: limits.maxIso.toDouble(),
+              max: math.max(limits.minIso, limits.maxIso).toDouble(),
               display: '${settings.sensitivityIso}',
-              enabled: settings.aeLock,
+              enabled: settings.aeLock && limits.maxIso > limits.minIso,
               onChanged: (value) =>
                   onExposureChanged(settings.copyWith(sensitivityIso: value.round())),
             ),

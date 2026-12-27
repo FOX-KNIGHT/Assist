@@ -89,11 +89,10 @@ class AudioProcessor:
         # the optional dependency is absent. Feature 62 keeps working via its keyword list.
         self.sentiment_analyzer = None
         if HAS_TRANSFORMERS:
-            try:
-                self.sentiment_analyzer = pipeline("sentiment-analysis")
-            except Exception as e:
-                print(f"[AUDIO] Sentiment model unavailable ({e}). "
-                      "Verbal-aggression detection falls back to keyword matching.")
+            # Lazy-loaded on first use with local_files_only=True so startup never stalls downloading models.
+            self._sentiment_load_attempted = False
+        else:
+            self._sentiment_load_attempted = True
 
         if HAS_AST:
             print("Initializing Audio Spectrogram Transformer (AST)...")
@@ -333,6 +332,19 @@ class AudioProcessor:
         # Phase 2: Recalibrate Verbal Aggression - removed neutral/warning words like "hey", "careful", "blind"
         aggression_keywords = ["idiot", "back off", "stupid", "shut up", "get out of the way", "dumb"]
         
+        if self.sentiment_analyzer is None and not self._sentiment_load_attempted and HAS_TRANSFORMERS:
+            self._sentiment_load_attempted = True
+            try:
+                local_only = not env_bool("RAG_ONLINE_MODEL_DOWNLOAD", False)
+                self.sentiment_analyzer = pipeline(
+                    "sentiment-analysis",
+                    model="distilbert-base-uncased-finetuned-sst-2-english",
+                    local_files_only=local_only,
+                )
+            except Exception as e:
+                print(f"[AUDIO NLP] Optional sentiment model unavailable ({type(e).__name__}: {e}); using keyword list.")
+                self.sentiment_analyzer = None
+
         if self.sentiment_analyzer:
             try:
                 result = self.sentiment_analyzer(text)[0]
@@ -358,12 +370,26 @@ class AudioProcessor:
         """
         if len(audio_buffer) < 256:
             return False
-        rms = float(np.sqrt(np.mean(audio_buffer.astype(np.float32) ** 2)))
+        min_samples = max(256, int(0.25 * max(8000, int(sample_rate))))
+        buf = np.asarray(audio_buffer, dtype=np.float32).reshape(-1)
+        prev = getattr(self, "_panic_buffer", None)
+        if prev is None or getattr(self, "_panic_sr", None) != sample_rate:
+            combined = buf
+        else:
+            combined = np.concatenate((prev, buf))
+        if len(combined) > min_samples * 2:
+            combined = combined[-min_samples * 2:]
+        self._panic_buffer = combined
+        self._panic_sr = sample_rate
+        if len(combined) < min_samples:
+            return False
+
+        rms = float(np.sqrt(np.mean(combined ** 2)))
         if rms < 0.02:
             return False
 
         # Fast ZCR calculation
-        zcr = librosa.feature.zero_crossing_rate(audio_buffer)[0]
+        zcr = librosa.feature.zero_crossing_rate(combined)[0]
         if len(zcr) < 5:
             return False
             
@@ -757,11 +783,28 @@ class _MacSayEngine:
         self._volume = 0.7
         self._voice = None
         self._queued: list[tuple[str, str]] = []
-        self._voices = [
-            type("V", (), {"id": "Samantha", "name": "Apple Samantha (Female)", "gender": "female"})(),
-            type("V", (), {"id": "Daniel", "name": "Apple Daniel (Male)", "gender": "male"})(),
-            type("V", (), {"id": "Alex", "name": "Apple Alex (Male)", "gender": "male"})(),
-        ]
+        self._voices = self._discover_voices()
+
+    @staticmethod
+    def _discover_voices():
+        discovered = []
+        try:
+            res = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=5)
+            for line in (res.stdout or "").splitlines():
+                parts = line.split()
+                if not parts:
+                    continue
+                name = parts[0]
+                if "en_" in line or name in ("Samantha", "Daniel", "Alex", "Karen", "Moira", "Tessa"):
+                    discovered.append(type("V", (), {"id": name, "name": name, "gender": ""})())
+                if len(discovered) >= 12:
+                    break
+        except Exception:
+            pass
+        if not discovered:
+            for name in ("Samantha", "Daniel", "Alex"):
+                discovered.append(type("V", (), {"id": name, "name": name, "gender": ""})())
+        return discovered
 
     def setProperty(self, prop: str, val):
         if prop == "rate":
@@ -793,7 +836,7 @@ class _MacSayEngine:
             cmd = ["say", "-r", str(self._rate), "-o", out_path, "--data-format=LEI16@22050"]
             if self._voice:
                 cmd.extend(["-v", self._voice])
-            cmd.append(text)
+            cmd.extend(["--", text])
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
 
 
@@ -801,21 +844,22 @@ class TTSMixer:
     def __init__(self):
         self._queue_lock = threading.RLock()
         self._active_playback_proc = None
-        # Fallback offline engine (pyttsx3 on Windows/Linux, native `say` fallback on macOS)
+        self._shutdown_event = threading.Event()
+        # Fallback offline engine: prefer native `_MacSayEngine` on macOS (avoids AppKit main-thread
+        # hazards with pyttsx3/nsss). On Windows/Linux, create pyttsx3 strictly on `_speech_worker`
+        # (COM apartment safety on SAPI5).
         self.offline_engine = None
-        if pyttsx3 is not None:
-            try:
-                eng = pyttsx3.init()
-                eng.setProperty('rate', SPEECH_RATE_WPM)
-                voices = eng.getProperty('voices') or []
-                if voices:
-                    self.offline_engine = eng
-                    self._diagnose_audio_output()
-            except Exception as e:
-                print(f"[TTS INIT ERROR] Offline TTS (pyttsx3) failed to load: {e}")
-        if self.offline_engine is None and sys.platform == "darwin" and shutil.which("say"):
+        self._use_pyttsx3_worker = False
+        if sys.platform == "darwin" and shutil.which("say"):
             self.offline_engine = _MacSayEngine(rate=SPEECH_RATE_WPM)
             print("[TTS] Using native macOS `say` WAV offline speech engine.")
+        elif pyttsx3 is not None:
+            # Construct and own pyttsx3 strictly inside `_speech_worker` so COM/SAPI5 on Windows
+            # stays apartment-safe on a single thread.
+            self._use_pyttsx3_worker = True
+            self._diagnose_audio_output()
+        if not shutil.which("ffmpeg"):
+            print("[TTS] Note: `ffmpeg` not found on PATH; online gTTS MP3 decoding will require ffmpeg.")
 
         # BUG-79 fix: this used to be the tail end of _diagnose_audio_output() below, which has
         # two early `return`s (no voices installed; Linux with no aplay/paplay) for exactly the
@@ -1010,6 +1054,23 @@ class TTSMixer:
         off the asyncio event loop, which is what BUG-8 already won for the offline path and
         which the gTTS network call plus playback needs equally.
         """
+        _com_initialized = False
+        if getattr(self, "_use_pyttsx3_worker", False) and self.offline_engine is None and pyttsx3 is not None:
+            if sys.platform == "win32":
+                try:
+                    import pythoncom  # type: ignore[import-not-found]
+                    pythoncom.CoInitialize()
+                    _com_initialized = True
+                except Exception as com_err:
+                    print(f"[TTS INIT] pythoncom.CoInitialize skipped: {com_err}")
+            try:
+                eng = pyttsx3.init()
+                eng.setProperty('rate', SPEECH_RATE_WPM)
+                voices = eng.getProperty('voices') or []
+                if voices:
+                    self.offline_engine = eng
+            except Exception as e:
+                print(f"[TTS INIT ERROR] Offline TTS (pyttsx3) failed to load on worker thread: {e}")
         while True:
             try:
                 item = self._speech_queue.get()
@@ -1120,8 +1181,11 @@ class TTSMixer:
                             if panned is None:  # HRTF unavailable/failed; see that method's docstring
                                 panned = self.apply_spatial_panning(
                                     samples.astype(np.float32), azimuth, segment.frame_rate)
+                            vol = float(getattr(self, "base_volume", 1.0))
+                            if 0.0 <= vol <= 1.0 and abs(vol - 1.0) > 1e-3:
+                                panned = panned * vol
                             panned_segment = AudioSegment(
-                                panned.astype(np.int16).tobytes(),
+                                np.clip(panned, -32768, 32767).astype(np.int16).tobytes(),
                                 frame_rate=segment.frame_rate, sample_width=2, channels=2,
                             )
 
@@ -1154,7 +1218,10 @@ class TTSMixer:
                                 self._play_segment_locally(panned_segment)
                         finally:
                             if tmp_path and os.path.exists(tmp_path):
-                                os.remove(tmp_path)
+                                try:
+                                    os.remove(tmp_path)
+                                except OSError:
+                                    pass
                     except Exception as e:
                         print(f"[TTS Worker Error] {e}")
                 else:
@@ -1382,6 +1449,7 @@ class TTSMixer:
                     try:
                         self._speech_queue.put_nowait(h_item)
                     except queue.Full:
+                        print(f"[TTS] Warning: queue saturated — dropped INTERACTION prompt '{str(h_item[0])[:40]}'")
                         break
                 print(f"[TTS - QUEUED (Urgency: {urgency}, Lang: {lang})] {text}")
                 return True
@@ -1396,6 +1464,29 @@ class TTSMixer:
                         pass
                 print(f"[TTS] Queue full — dropped routine message: {text[:60]}")
                 return False
+
+    def shutdown(self) -> None:
+        """Stop active playback, close phone audio link, and signal worker thread exit."""
+        ev = getattr(self, "_shutdown_event", None)
+        if ev is not None:
+            ev.set()
+        try:
+            self._stop_active_playback()
+        except Exception:
+            pass
+        client = getattr(self, "phone_audio_client", None)
+        if client is not None and hasattr(client, "close"):
+            try:
+                client.close()
+            except Exception:
+                pass
+        worker = getattr(self, "_speech_thread", None)
+        if worker is not None and worker.is_alive():
+            try:
+                self._speech_queue.put_nowait(None)
+            except Exception:
+                pass
+            worker.join(timeout=1.5)
 
     # Feature 76: Multilingual Indic TTS
     # gTTS covers these natively; the map exists so a caller can pass a language *name* or an

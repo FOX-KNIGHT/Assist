@@ -117,6 +117,7 @@ class Republisher:
         # Bounded, and frames-first-to-go matches what the phone itself does under pressure. An
         # unbounded PUB queue would hide a slow orchestrator until memory ran out.
         self.sock.setsockopt(zmq.SNDHWM, 200)
+        self.sock.setsockopt(zmq.LINGER, 0)
         self.sock.bind(endpoint)
         self.endpoint = endpoint
 
@@ -230,8 +231,11 @@ class Republisher:
                   "calibrated. The banner should not read REAL INTRINSICS.", file=sys.stderr)
         else:
             self.session_ok = True
-            print(f"[phone-bridge] REAL INTRINSICS - fx={intr.get('fx'):.1f} "
-                  f"fy={intr.get('fy'):.1f} ({source}).")
+            fx = intr.get("fx")
+            fy = intr.get("fy")
+            fx_s = f"{fx:.1f}" if isinstance(fx, (int, float)) else str(fx)
+            fy_s = f"{fy:.1f}" if isinstance(fy, (int, float)) else str(fy)
+            print(f"[phone-bridge] REAL INTRINSICS - fx={fx_s} fy={fy_s} ({source}).")
 
         if matches is False:
             print("[phone-bridge] CLOCK MISMATCH: camera timestamps are not in the sensor clock "
@@ -283,9 +287,10 @@ class Republisher:
         self._publish(4, timestamp_ns, pcm)
 
     def on_device_state(self, state) -> None:
-        import struct
+        import math, struct
         self._last_state_ns = time.monotonic_ns()
-        temp = state.cpu_temp_c if state.cpu_temp_c == state.cpu_temp_c else float("nan")
+        raw_t = state.cpu_temp_c
+        temp = float(raw_t) if isinstance(raw_t, (int, float)) and math.isfinite(raw_t) else float("nan")
         self._publish(5, state.timestamp_ns, struct.pack(
             "<BBf", state.battery_pct, state.thermal_status, temp))
 
@@ -349,32 +354,50 @@ def main(argv=None) -> int:
             last_print = now
             print(pub.summary(), end="\r", flush=True)
 
+    import signal as _signal
+    _stop = False
+
+    def _on_term(_sig, _frame):
+        nonlocal _stop
+        _stop = True
+
     try:
-        while True:
+        _signal.signal(_signal.SIGTERM, _on_term)
+    except (ValueError, OSError):
+        pass
+
+    try:
+        while not _stop:
             if args.replay:
                 source = receiver_mod.FileSource(args.replay, realtime=args.realtime)
                 print(f"[phone-bridge] Replaying {args.replay} "
                       f"({'paced by device clock' if args.realtime else 'as fast as consumers take it'}).")
             else:
                 source = receiver_mod.SocketSource(args.host, args.port, shared_secret=args.wireless_secret)
-                print(f"[phone-bridge] Connecting to {args.host}:{args.port} "
-                      f"(adb forward tcp:{args.port} tcp:9000)...")
+                hint = (f"iproxy {args.port} 9000" if sys.platform == "darwin"
+                        else f"adb forward tcp:{args.port} tcp:9000")
+                print(f"[phone-bridge] Connecting to {args.host}:{args.port} ({hint})...")
 
             try:
                 with source as src:
                     receiver.run(src, record_to=args.record, on_packet=tick)
             except (ConnectionRefusedError, ConnectionResetError, OSError) as e:
-                if args.replay:
+                if args.replay or _stop:
                     break
+                print(f"[phone-bridge] Connection failed ({type(e).__name__}: {e}); retrying...")
                 time.sleep(1.5)
                 continue
 
-            if args.replay:
+            if args.replay or _stop:
                 break
             time.sleep(1.0)
     except KeyboardInterrupt:
         pass
     finally:
+        try:
+            pub.sock.close(linger=0)
+        except Exception:
+            pass
         print("\n" + pub.summary())
     return 0
 

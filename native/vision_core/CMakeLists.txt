@@ -16,21 +16,22 @@ set(CORE_SOURCES
     KinematicsEngine.cpp
     OccupancyGrid.cpp
     VerifyPipeline.cpp
-    VoiceGuidance.cpp
 )
 
 if(WIN32)
     # Windows GUI Executable (WIN32 subsystem matches wWinMain entrypoint)
-    add_executable(BlindAssistant WIN32 BlindAssistant_VC.cpp ${CORE_SOURCES})
+    add_executable(BlindAssistant WIN32 BlindAssistant_VC.cpp VoiceGuidance.cpp ${CORE_SOURCES})
     target_link_libraries(BlindAssistant PRIVATE ${OpenCV_LIBS} winmm ole32 oleaut32 ws2_32 comctl32)
     # Headless CLI verification target on Windows
     add_executable(BlindAssistant_Verify VerifyMain.cpp VerifyPipeline.cpp KalmanTracker.cpp KinematicsEngine.cpp OccupancyGrid.cpp)
     target_link_libraries(BlindAssistant_Verify PRIVATE ${OpenCV_LIBS})
 else()
     # macOS ARM64 / Linux Headless Executable (supports --verify flag and camera loop)
-    add_executable(BlindAssistant_Headless BlindAssistant_Headless.cpp ${CORE_SOURCES})
+    add_executable(BlindAssistant_Headless BlindAssistant_Headless.cpp VoiceGuidance.cpp ${CORE_SOURCES})
     target_link_libraries(BlindAssistant_Headless PRIVATE ${OpenCV_LIBS} pthread)
 endif()
+
+option(REQUIRE_PYBIND11 "Fail CMake configure if pybind11 is not found" OFF)
 
 # Python bindings (builds blind_vision.pyd / blind_vision.so if pybind11 is available)
 set(PYBIND11_FINDPYTHON ON)
@@ -54,4 +55,8 @@ if(pybind11_FOUND)
     if(WIN32)
         target_link_libraries(blind_vision PRIVATE winmm ole32 oleaut32)
     endif()
+elseif(REQUIRE_PYBIND11)
+    message(FATAL_ERROR "pybind11 not found (REQUIRE_PYBIND11=ON). Install pybind11 into the target Python env.")
+else()
+    message(WARNING "pybind11 not found; skipping blind_vision Python extension build.")
 endif()

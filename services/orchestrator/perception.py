@@ -736,6 +736,9 @@ class LensDistortionCorrector:
         path = calibration_path or os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "calibration.npz"
         )
+        yml_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "..", "..", "models", "camera_intrinsics.yml"
+        )
         if os.path.exists(path):
             try:
                 data = np.load(path)
@@ -744,6 +747,23 @@ class LensDistortionCorrector:
                 self.source = "calibration.npz"
             except Exception as e:
                 print(f"[PERCEPTION] Calibration file unreadable ({e}); using parametric model.")
+        elif os.path.exists(yml_path):
+            try:
+                fs = cv2.FileStorage(yml_path, cv2.FILE_STORAGE_READ)
+                if fs.isOpened():
+                    cam = fs.getNode("camera_matrix").mat()
+                    dist = fs.getNode("dist_coeffs").mat()
+                    if cam is None:
+                        cam = fs.getNode("K").mat()
+                    if dist is None:
+                        dist = fs.getNode("D").mat()
+                    fs.release()
+                    if cam is not None:
+                        self.camera_matrix = cam
+                        self.dist_coeffs = dist if dist is not None else np.zeros((5, 1), dtype=np.float64)
+                        self.source = "models/camera_intrinsics.yml"
+            except Exception as e:
+                print(f"[PERCEPTION] camera_intrinsics.yml unreadable ({e}); using parametric model.")
 
     def undistort(self, frame: np.ndarray, k1: float = -0.28) -> tuple:
         if frame is None or getattr(frame, "size", 0) == 0:
@@ -751,7 +771,7 @@ class LensDistortionCorrector:
 
         if self.camera_matrix is not None:
             out = cv2.undistort(frame, self.camera_matrix, self.dist_coeffs)
-            return out, {"corrected": True, "source": "calibration.npz"}
+            return out, {"corrected": True, "source": self.source}
 
         h, w = frame.shape[:2]
         cam = np.array([[w, 0, w / 2.0], [0, w, h / 2.0], [0, 0, 1.0]], dtype=np.float64)

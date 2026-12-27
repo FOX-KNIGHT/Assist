@@ -76,8 +76,10 @@ function calculate_optimal_path(user_pos::Tuple{Float64, Float64},
         left_count = count(p -> (p[2] > 0.0 && p[2] < 3.0 && p[1] < 0.0), pedestrians)
         right_count = count(p -> (p[2] > 0.0 && p[2] < 3.0 && p[1] > 0.0), pedestrians)
         instruction = left_count <= right_count ? "Step left to pass crowd gap." : "Step right to pass crowd gap."
-    elseif steering_mag < 100.0
+    elseif steering_mag < 100.0 && isempty(pedestrians)
         return (total_force_x, total_force_y, "Path clear. Continue straight.")
+    elseif steering_mag < 100.0
+        return (total_force_x, total_force_y, "Hold position. Obstacles balanced ahead.")
     elseif total_force_x > 500.0
         instruction = "Step right to pass crowd gap."
     elseif total_force_x < -500.0

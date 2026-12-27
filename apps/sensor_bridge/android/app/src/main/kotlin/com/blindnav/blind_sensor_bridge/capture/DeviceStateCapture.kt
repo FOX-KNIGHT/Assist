@@ -74,8 +74,9 @@ class DeviceStateCapture(
     private fun emit() {
         if (!running) return
 
-        val battery = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            .coerceIn(0, 100)
+        val rawBattery = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val batteryKnown = rawBattery in 0..100
+        val battery = if (batteryKnown) rawBattery else 0
         val thermal = try {
             powerManager.currentThermalStatus
         } catch (e: Exception) {
@@ -86,7 +87,7 @@ class DeviceStateCapture(
         if (thermal != thermalStatus && thermalStatus >= 0) {
             Log.w(TAG, "thermal status ${thermalName(thermalStatus)} -> ${thermalName(thermal)}")
         }
-        batteryPct = battery
+        batteryPct = if (batteryKnown) rawBattery else -1
         thermalStatus = thermal
         cpuTempC = temperature
 
@@ -151,7 +152,7 @@ class DeviceStateCapture(
 
     fun stats(): Map<String, Any?> = mapOf(
         "emitted" to emitted,
-        "batteryPct" to batteryPct,
+        "batteryPct" to if (batteryPct in 0..100) batteryPct else null,
         "thermalStatus" to thermalStatus,
         "thermalName" to thermalName(thermalStatus),
         "cpuTempC" to if (cpuTempC.isNaN()) null else cpuTempC,

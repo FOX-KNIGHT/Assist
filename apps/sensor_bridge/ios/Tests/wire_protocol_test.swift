@@ -57,26 +57,40 @@ struct WireProtocolTestRunner {
       bearingDeg: nil,
       speedMps: nil
     )
-    let altBits = gps.subdata(in: 16..<24).withUnsafeBytes { $0.load(as: UInt64.self) }
-    let accBits = gps.subdata(in: 24..<28).withUnsafeBytes { $0.load(as: UInt32.self) }
-    let brgBits = gps.subdata(in: 28..<32).withUnsafeBytes { $0.load(as: UInt32.self) }
-    let spdBits = gps.subdata(in: 32..<36).withUnsafeBytes { $0.load(as: UInt32.self) }
+    func readU64LE(_ d: Data, _ start: Int) -> UInt64 {
+      var v: UInt64 = 0
+      _ = withUnsafeMutableBytes(of: &v) { dst in
+        d.copyBytes(to: dst, from: (d.startIndex + start)..<(d.startIndex + start + 8))
+      }
+      return UInt64(littleEndian: v)
+    }
+    func readU32LE(_ d: Data, _ start: Int) -> UInt32 {
+      var v: UInt32 = 0
+      _ = withUnsafeMutableBytes(of: &v) { dst in
+        d.copyBytes(to: dst, from: (d.startIndex + start)..<(d.startIndex + start + 4))
+      }
+      return UInt32(littleEndian: v)
+    }
+    let altBits = readU64LE(gps, 16)
+    let accBits = readU32LE(gps, 24)
+    let brgBits = readU32LE(gps, 28)
+    let spdBits = readU32LE(gps, 32)
     check(
       gps.count == 36
-        && Double(bitPattern: UInt64(littleEndian: altBits)).isNaN
-        && Float(bitPattern: UInt32(littleEndian: accBits)).isNaN
-        && Float(bitPattern: UInt32(littleEndian: brgBits)).isNaN
-        && Float(bitPattern: UInt32(littleEndian: spdBits)).isNaN,
+        && Double(bitPattern: altBits).isNaN
+        && Float(bitPattern: accBits).isNaN
+        && Float(bitPattern: brgBits).isNaN
+        && Float(bitPattern: spdBits).isNaN,
       "GPS 36B NaN semantics"
     )
 
     // 6. Barometer (4B) & DeviceState (6B)
     let baro = WireEncoders.barometer(pressureHpa: 1013.25)
     let ds = WireEncoders.deviceState(batteryPct: 142, thermalStatus: 2, cpuTempC: .nan)
-    let cpuBits = ds.subdata(in: 2..<6).withUnsafeBytes { $0.load(as: UInt32.self) }
+    let cpuBits = readU32LE(ds, 2)
     check(
       baro.count == 4 && ds.count == 6 && ds[0] == 100 && ds[1] == 2
-        && Float(bitPattern: UInt32(littleEndian: cpuBits)).isNaN,
+        && Float(bitPattern: cpuBits).isNaN,
       "Barometer 4B & DeviceState 6B"
     )
 

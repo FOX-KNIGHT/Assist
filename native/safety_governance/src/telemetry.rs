@@ -12,14 +12,20 @@ pub async fn log_broken_sidewalk(lat: f64, lon: f64) {
     println!("[Rust-CIVIC] Logging pothole at coordinates {}, {} to municipal JSON report.", lat, lon);
 
     let report = json!({
-        "timestamp": SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
+        "timestamp": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
         "type": "BROKEN_SIDEWALK",
         "latitude": lat,
         "longitude": lon,
         "severity": "HIGH",
     });
 
-    match OpenOptions::new().create(true).append(true).open("civic_accessibility_report.json").await {
+    let dir = std::env::var("GOVERNANCE_LOG_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| ".".to_string());
+    let _ = std::fs::create_dir_all(&dir);
+    let path = format!("{}/civic_accessibility_report.json", dir.trim_end_matches('/'));
+    match OpenOptions::new().create(true).append(true).open(&path).await {
         Ok(mut file) => {
             let mut data_str = report.to_string();
             data_str.push('\n');

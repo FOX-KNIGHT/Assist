@@ -6,12 +6,11 @@ from fastapi.staticfiles import StaticFiles
 
 
 def mount_admin_ui(app: FastAPI) -> None:
-    """Serve Flutter Web caregiver build (`admin_app/build/web`) at /admin."""
+    """Serve Flutter Web caregiver build (`apps/caregiver/build/web`) at /admin."""
     import main
 
     candidates = [
         os.path.join(main.BASE_DIR_FOR_ADMIN, "apps", "caregiver", "build", "web"),
-        os.path.join(main.BASE_DIR_FOR_ADMIN, "admin_app", "build", "web"),
     ]
     for path in candidates:
         if os.path.isdir(path) and os.path.exists(os.path.join(path, "index.html")):
@@ -23,7 +22,10 @@ def mount_admin_ui(app: FastAPI) -> None:
     async def admin_unavailable():
         return {
             "status": "unavailable",
-            "message": "Caregiver web bundle not built yet (expected admin_app/build/web/index.html).",
+            "message": (
+                "Caregiver web bundle not built yet. Build with: "
+                "cd apps/caregiver && flutter build web --release --base-href=/admin/"
+            ),
         }
 
     main.logger.warning("No built caregiver web bundle found; /admin returns build notice.")

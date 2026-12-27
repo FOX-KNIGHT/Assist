@@ -2,8 +2,12 @@
 
 // Feature 102: Real-Time Temporal Consistency Monitor
 pub fn vet_yolo_inference(old_pos: f32, new_pos: f32, time_delta: f32) -> bool {
+    if !old_pos.is_finite() || !new_pos.is_finite() || !time_delta.is_finite() || time_delta <= 0.0 {
+        println!("[Rust-SANITY] Non-finite or non-positive delta in inference veto check.");
+        return false;
+    }
     let speed = (new_pos - old_pos).abs() / time_delta;
-    if speed > 100.0 { // e.g. Object moved 100 meters in 0.01 seconds
+    if !speed.is_finite() || speed > 100.0 {
         println!("[Rust-SANITY] Object teleportation hallucination detected. Vetoing C++ inference.");
         return false;
     }

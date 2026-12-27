@@ -112,11 +112,14 @@ function applyMessage(state: LiveState, raw: unknown, now: number): LiveState {
   const message = raw as Record<string, unknown>;
 
   if (message.type === 'video_frame') {
+    if (typeof message.data !== 'string' || !message.data) return state;
     return { ...state, videoFrame: `data:image/jpeg;base64,${message.data}` };
   }
 
-  if (message.type === 'telemetry') {
-    return applyTelemetry(state, (message.data ?? {}) as Record<string, unknown>, now);
+  if (message.type === 'spatial_snapshot') {
+    const snap = message.data as Record<string, unknown> | undefined;
+    const count = snap && Array.isArray(snap.objects) ? snap.objects.length : state.telemetry.spatialObjects;
+    return { ...state, telemetry: { ...state.telemetry, spatialObjects: count } };
   }
 
   if (message.type === 'governance_alert') {
@@ -139,6 +142,7 @@ function applyMessage(state: LiveState, raw: unknown, now: number): LiveState {
       };
     }
     if (message.action === 'THROTTLE') {
+      const keepCritical = state.criticalAlert?.severity === 'critical';
       return {
         ...state,
         logs: appendLog(
@@ -147,12 +151,14 @@ function applyMessage(state: LiveState, raw: unknown, now: number): LiveState {
           'Governance watchdog: thermal high. Throttling the vision engine.',
           now,
         ),
-        criticalAlert: {
-          id: now,
-          severity: 'warning',
-          message: 'Governance override — vision throttled, device warm.',
-          at: now,
-        },
+        criticalAlert: keepCritical
+          ? state.criticalAlert
+          : {
+              id: now,
+              severity: 'warning',
+              message: 'Governance override — vision throttled, device warm.',
+              at: now,
+            },
       };
     }
     return state;
@@ -161,16 +167,23 @@ function applyMessage(state: LiveState, raw: unknown, now: number): LiveState {
   if (message.type === 'adl_alert') {
     const isCritical = message.severity === 'critical';
     const text = String(message.message ?? '');
+    const keepExistingCritical = !isCritical && state.criticalAlert?.severity === 'critical';
     return {
       ...state,
       logs: appendLog(state.logs, isCritical ? 'critical' : 'warning', text, now),
-      criticalAlert: {
-        id: now,
-        severity: isCritical ? 'critical' : 'warning',
-        message: text,
-        at: now,
-      },
+      criticalAlert: keepExistingCritical
+        ? state.criticalAlert
+        : {
+            id: now,
+            severity: isCritical ? 'critical' : 'warning',
+            message: text,
+            at: now,
+          },
     };
+  }
+
+  if (message.type === 'telemetry' && message.data && typeof message.data === 'object') {
+    return applyTelemetry(state, message.data as Record<string, unknown>, now);
   }
 
   return state;
@@ -216,7 +229,7 @@ function applyTelemetry(
       } s.`,
       now,
     );
-  } else if (data.label) {
+  } else if (data.label && String(data.label) !== state.telemetry.lastLabel) {
     logs = appendLog(logs, 'info', `Object detected: ${data.label}`, now);
   }
 
@@ -234,12 +247,23 @@ function applyTelemetry(
       ? spatialBlock.objects.length
       : state.telemetry.spatialObjects;
 
+  const rawBattSrc = data.battery_source;
+  const batterySource: Telemetry['batterySource'] =
+    rawBattSrc === 'phone' || rawBattSrc === 'laptop'
+      ? rawBattSrc
+      : state.telemetry.batterySource;
+
+  const isRealFrame =
+    Array.isArray(data.detections) ||
+    typeof data.frame_age_ms === 'number';
+
   const prev = state.telemetry;
   const telemetry: Telemetry = {
     ...prev,
     fps: numberOr(data.fps, prev.fps),
     latency: numberOr(data.latency, prev.latency),
     battery: numberOr(data.battery, prev.battery),
+    batterySource,
     cognitiveLoad: numberOr(data.cognitive_load, prev.cognitiveLoad),
     frameAgeMs: numberOr(data.frame_age_ms, prev.frameAgeMs),
     visionSource: (data.vision_source as string | undefined) ?? prev.visionSource,
@@ -248,19 +272,22 @@ function applyTelemetry(
         ? prev.intrinsicsDerived
         : Boolean(data.intrinsics_derived),
     activeThreat: hasThreat,
-    threatEvents: hasThreat ? prev.threatEvents + 1 : prev.threatEvents,
+    threatEvents: hasThreat && !prev.activeThreat ? prev.threatEvents + 1 : prev.threatEvents,
     detections: data.detections !== undefined ? readDetections(data.detections) : prev.detections,
     frameWidth: numberOr(data.frame_width, prev.frameWidth),
     frameHeight: numberOr(data.frame_height, prev.frameHeight),
     lastLabel: (data.label as string | undefined) ?? prev.lastLabel,
     updatedAt: now,
     motionState: normalizedMotion,
-    pipelineFault: null,
+    pipelineFault: isRealFrame ? null : prev.pipelineFault,
     spatialObjects: spatialCount,
   };
 
-  const agents = data.cognitive_agents
-    ? (Object.values(data.cognitive_agents as object) as CognitiveAgent[])
+  const agents = data.cognitive_agents && typeof data.cognitive_agents === 'object'
+    ? (Object.values(data.cognitive_agents as object).filter(
+        (a): a is CognitiveAgent =>
+          Boolean(a && typeof a === 'object' && typeof (a as CognitiveAgent).name === 'string'),
+      ))
     : state.agents;
 
   // Read only if the backend actually sends it. main.py's current telemetry payload
@@ -327,13 +354,37 @@ export function startTelemetryClient(options: TelemetryClientOptions): Telemetry
   let stopped = false;
   let socket: TelemetrySocket | null = null;
   let retry: ReturnType<typeof setTimeout> | null = null;
-  let lastBlobUrl: string | null = null;
+  let retryAttempt = 0;
+  const blobUrls: string[] = [];
 
-  const revokeLastFrame = () => {
-    if (lastBlobUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-      URL.revokeObjectURL(lastBlobUrl);
-      lastBlobUrl = null;
+  const trackAndPruneBlobUrl = (nextUrl: string) => {
+    blobUrls.push(nextUrl);
+    // Keep the 2 most recent URLs alive so React/browser decode never hits a revoked URL.
+    while (blobUrls.length > 2) {
+      const old = blobUrls.shift();
+      if (old && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(old);
+      }
     }
+  };
+
+  const revokeAllFrames = () => {
+    while (blobUrls.length > 0) {
+      const old = blobUrls.shift();
+      if (old && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(old);
+      }
+    }
+  };
+
+  const scheduleReconnect = () => {
+    if (stopped || retry !== null) return;
+    const delay = Math.min(30_000, RECONNECT_DELAY_MS * Math.pow(1.5, Math.min(retryAttempt, 6)));
+    retryAttempt += 1;
+    retry = setTimeoutFn(() => {
+      retry = null;
+      connect();
+    }, delay);
   };
 
   const connect = () => {
@@ -350,12 +401,13 @@ export function startTelemetryClient(options: TelemetryClientOptions): Telemetry
       }
     } catch {
       onEvent({ kind: 'link', link: 'retrying', error: 'Telemetry stream error.' });
-      retry = setTimeoutFn(connect, RECONNECT_DELAY_MS);
+      scheduleReconnect();
       return;
     }
     socket = ws;
 
     ws.onopen = () => {
+      retryAttempt = 0;
       onEvent({ kind: 'link', link: 'live', error: null });
       onEvent({ kind: 'log', severity: 'success', text: 'Telemetry stream connected.' });
     };
@@ -363,6 +415,10 @@ export function startTelemetryClient(options: TelemetryClientOptions): Telemetry
     ws.onclose = (ev) => {
       if (stopped) return;
       if (ev?.code === 1008) {
+        if (retry !== null) {
+          clearTimeoutFn(retry);
+          retry = null;
+        }
         onEvent({
           kind: 'link',
           link: 'rejected',
@@ -376,7 +432,7 @@ export function startTelemetryClient(options: TelemetryClientOptions): Telemetry
         link: 'retrying',
         error: 'Telemetry stream lost. Reconnecting…',
       });
-      retry = setTimeoutFn(connect, RECONNECT_DELAY_MS);
+      scheduleReconnect();
     };
 
     ws.onerror = () => {
@@ -389,13 +445,11 @@ export function startTelemetryClient(options: TelemetryClientOptions): Telemetry
       if (typeof payload !== 'string') {
         if (typeof Blob !== 'undefined' && payload instanceof Blob) {
           const nextUrl = URL.createObjectURL(payload);
-          revokeLastFrame();
-          lastBlobUrl = nextUrl;
+          trackAndPruneBlobUrl(nextUrl);
           onEvent({ kind: 'frame', url: nextUrl });
         } else if (payload instanceof ArrayBuffer && typeof Blob !== 'undefined') {
           const nextUrl = URL.createObjectURL(new Blob([payload], { type: 'image/jpeg' }));
-          revokeLastFrame();
-          lastBlobUrl = nextUrl;
+          trackAndPruneBlobUrl(nextUrl);
           onEvent({ kind: 'frame', url: nextUrl });
         }
         return;
@@ -413,8 +467,11 @@ export function startTelemetryClient(options: TelemetryClientOptions): Telemetry
   return {
     stop() {
       stopped = true;
-      if (retry) clearTimeoutFn(retry);
-      revokeLastFrame();
+      if (retry !== null) {
+        clearTimeoutFn(retry);
+        retry = null;
+      }
+      revokeAllFrames();
       socket?.close();
     },
   };
@@ -449,6 +506,9 @@ export function readDetections(raw: unknown): Detection[] {
       height,
       depth_m: Number.isFinite(depth) && depth > 0 ? depth : null,
       hazard_level: Number.isFinite(Number(d.hazard_level)) ? Number(d.hazard_level) : 0,
+      depth_is_relative: d.depth_is_relative === true,
+      depth_is_trustworthy:
+        d.depth_is_trustworthy === undefined ? undefined : Boolean(d.depth_is_trustworthy),
     });
   }
   return out;

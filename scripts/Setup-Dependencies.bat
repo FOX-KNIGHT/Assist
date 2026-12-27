@@ -33,7 +33,7 @@ call :check_tool cargo   "Rust (rustup)"         "https://rustup.rs"
 call :check_tool julia   "Julia"                 "https://julialang.org/downloads/"
 call :check_tool npm     "Node.js LTS"           "https://nodejs.org"
 
-REM Flutter is only needed for the admin app (admin_app\). The engine runs without it, so a
+REM Flutter is only needed for the caregiver app (apps\caregiver\). The engine runs without it.
 REM missing Flutter is a warning rather than a blocker.
 where flutter >nul 2>&1
 if errorlevel 1 (
@@ -44,7 +44,7 @@ if errorlevel 1 (
     echo      [ ok ] Flutter
 )
 
-REM uv drives the Python venv in this repo (see CLAUDE.md). pip is the fallback.
+REM uv drives the Python venv in this repo (see docs\SETUP.md). pip is the fallback.
 where uv >nul 2>&1
 if errorlevel 1 (
     echo      [ -- ] uv             not found; will fall back to pip.
@@ -85,16 +85,16 @@ if exist "%ROOT%.env" (
 REM Both secrets are fatal at runtime if unset or left at the example value: main.py refuses to
 REM import without IPC_SECRET, Rust exits 1, and the admin panel/app cannot authenticate without
 REM DASHBOARD_API_KEY. Better to say so now than at boot.
-findstr /b /c:"IPC_SECRET=" "%ROOT%.env" 2>nul | findstr /v /c:"IPC_SECRET=default_secret" | findstr /v /c:"IPC_SECRET=$" >nul 2>&1
+findstr /r /b /c:"IPC_SECRET=" "%ROOT%.env" 2>nul | findstr /r /v /c:"^IPC_SECRET=$" | findstr /v /c:"IPC_SECRET=default_secret" >nul 2>&1
 if errorlevel 1 (
     echo      [WARN] IPC_SECRET is unset or still 'default_secret'.
     echo             The Rust governance daemon refuses to start and main.py will not import.
     echo             Edit .env and set it to any long random string.
     set "WARN=1"
 )
-findstr /b /c:"DASHBOARD_API_KEY=" "%ROOT%.env" 2>nul | findstr /v /c:"DASHBOARD_API_KEY=$" >nul 2>&1
+findstr /r /b /c:"DASHBOARD_API_KEY=" "%ROOT%.env" 2>nul | findstr /r /v /c:"^DASHBOARD_API_KEY=$" | findstr /v /c:"DASHBOARD_API_KEY=your_dashboard_api_key_here" >nul 2>&1
 if errorlevel 1 (
-    echo      [WARN] DASHBOARD_API_KEY is unset.
+    echo      [WARN] DASHBOARD_API_KEY is unset or placeholder.
     echo             The dashboard, /admin panel and the guardian app all authenticate with it.
     set "WARN=1"
 )
@@ -123,8 +123,8 @@ if defined USE_UV (
     uv pip install -r requirements-optional.txt
     if errorlevel 1 ( echo      [WARN] optional deps failed; the core loop still runs. & set "WARN=1" )
 ) else (
-    if not exist "venv" python -m venv venv
-    call venv\Scripts\activate.bat
+    if not exist ".venv" python -m venv .venv
+    call .venv\Scripts\activate.bat
     python -m pip install --upgrade pip >nul 2>&1
     pip install -r requirements.txt
     if errorlevel 1 ( echo      [FAIL] requirements.txt install failed. & set "WARN=1" )
@@ -137,6 +137,10 @@ if defined USE_UV (
     if errorlevel 1 ( echo      [WARN] optional deps failed; the core loop still runs. & set "WARN=1" )
 )
 popd
+
+echo      Checking shared C++/Python safety contracts...
+"%ROOT%services\orchestrator\.venv\Scripts\python.exe" "%ROOT%packages\contracts\generate_contracts.py" --check
+if errorlevel 1 ( echo      [WARN] Contract check failed! & set "WARN=1" )
 
 REM ------------------------------------------------------------------ Node / Julia
 echo.
@@ -183,8 +187,7 @@ pushd "%ROOT%"
 if defined USE_UV (
     pushd "%ROOT%services\orchestrator" & set "VIRTUAL_ENV=.venv" & uv run python "%ROOT%scripts\download_models.py" & popd
 ) else (
-    call "%ROOT%services\orchestrator\venv\Scripts\activate.bat"
-    python "%ROOT%scripts\download_models.py"
+    "%ROOT%services\orchestrator\.venv\Scripts\python.exe" "%ROOT%scripts\download_models.py"
 )
 if errorlevel 1 ( echo      [WARN] Model download reported a problem; re-run to resume. & set "WARN=1" )
 popd
@@ -195,18 +198,14 @@ echo  [7/7] GPU acceleration...
 echo.
 where nvidia-smi >nul 2>&1
 if errorlevel 1 (
-    echo      [ -- ] No NVIDIA GPU detected. Set VISION_BACKEND=auto in .env to use the C++ core.
-    echo             Be aware it is CPU-only and collapses to 1-6 fps on a moving camera
-    echo             ^(SETUP_GUIDE_1.md section 2b^).
+    echo      [ -- ] No NVIDIA GPU detected. Set VISION_BACKEND=auto in .env to use the C++ core
+    echo             ^(or VISION_BACKEND=gpu for ONNX Runtime CPU/DirectML; see docs\SETUP.md^).
 ) else (
     for /f "tokens=*" %%g in ('nvidia-smi --query-gpu^=name --format^=csv^,noheader 2^>nul') do (
         echo      [ ok ] %%g
     )
     echo      VISION_BACKEND=gpu in .env uses it. The CUDA wheel versions are pinned in
-    echo      python_engine\requirements.txt and the pinning is NOT cosmetic - ONNX Runtime falls
-    echo      back to CPU SILENTLY on a version mismatch. The engine prints which one it got:
-    echo        "[GPU_VISION] YOLO11s on CUDAExecutionProvider"   = GPU
-    echo        "WARNING: CUDA provider unavailable"              = it fell back
+    echo      services\orchestrator\requirements.txt and requirements-cuda.txt.
 )
 
 REM ------------------------------------------------------------------ summary

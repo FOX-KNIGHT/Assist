@@ -6,8 +6,10 @@ Thumbs.db
 .idea/
 .vs/
 
-# Python caches & virtual environments
-__pycache__/
+# Local IDE & test caches
+*.iml
+**/.pytest_cache/
+**/__pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
@@ -41,7 +43,6 @@ apps/console/dist/
 
 # Rust
 native/safety_governance/target/
-native/safety_governance/Cargo.lock
 
 # C++ / OpenCV vendor drop & build outputs
 native/vision_core/build/
@@ -74,4 +75,5 @@ services/orchestrator/chroma_db*/
 services/orchestrator/build/
 services/face_recognition/gallery.json
 services/face_recognition/gallery.json.raw-backup
+services/face_recognition/.venv/
 services/julia_physics/Manifest.toml

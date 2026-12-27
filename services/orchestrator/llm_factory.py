@@ -40,10 +40,31 @@ def _ollama_reachable(base_url: str, timeout_s: float = 0.35) -> bool:
         return False
 
 
+_RUNTIME_PRIVACY_PROVIDER = None
+
+
+def register_privacy_provider(fn) -> None:
+    """Register a callable returning live runtime privacy mode (e.g. main.g_privacy_mode)."""
+    global _RUNTIME_PRIVACY_PROVIDER
+    _RUNTIME_PRIVACY_PROVIDER = fn
+
+
+def is_privacy_mode(privacy_mode: bool | None = None) -> bool:
+    if privacy_mode is not None:
+        return bool(privacy_mode)
+    if env_bool("LOCAL_ONLY_PRIVACY_MODE", False):
+        return True
+    if callable(_RUNTIME_PRIVACY_PROVIDER):
+        try:
+            return bool(_RUNTIME_PRIVACY_PROVIDER())
+        except Exception:
+            return False
+    return False
+
+
 def get_llm(temperature: float = 0.5, *, privacy_mode: bool | None = None):
     """Return a configured bounded-timeout LLM client, or None when unavailable/private."""
-    if privacy_mode is None:
-        privacy_mode = env_bool("LOCAL_ONLY_PRIVACY_MODE", False)
+    privacy_mode = is_privacy_mode(privacy_mode)
 
     api_key = os.getenv("GOOGLE_API_KEY")
     if not privacy_mode and is_valid_api_key(api_key):

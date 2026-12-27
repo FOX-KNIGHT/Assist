@@ -140,10 +140,11 @@ class SpatialScene {
 
   bool get hasHeading => headingDeg != null;
 
-  /// Stale once the scene is older than the TTL the engine published with it.
+  /// Stale once the scene age (engine capture age + elapsed since receipt) exceeds TTL.
   bool staleAt(DateTime now) {
     if (receivedAt == null) return true;
-    return now.difference(receivedAt!).inMilliseconds > objectTtlMs;
+    final elapsedMs = now.difference(receivedAt!).inMilliseconds + (ageMs ?? 0.0);
+    return elapsedMs > objectTtlMs;
   }
 
   static SpatialScene? fromTelemetry(Map<String, dynamic> data, {DateTime? now}) {
@@ -205,11 +206,14 @@ class AerialScenePainter extends CustomPainter {
     _paintGrid(canvas, size, origin, usable, opacity);
     _paintCorridor(canvas, origin, usable, opacity);
 
-    for (final o in scene?.objects ?? const <SpatialObject>[]) {
-      if (o.hasPosition) {
-        _paintPositioned(canvas, origin, usable, o, opacity);
-      } else if (o.bearingDeg != null) {
-        _paintBearingOnly(canvas, origin, usable, o, opacity);
+    final s = scene;
+    if (s != null && s.schemaSupported) {
+      for (final o in s.objects) {
+        if (o.hasPosition) {
+          _paintPositioned(canvas, size, origin, usable, o, opacity);
+        } else if (o.bearingDeg != null) {
+          _paintBearingOnly(canvas, size, origin, usable, o, opacity);
+        }
       }
     }
     _paintUser(canvas, origin, opacity);
@@ -253,9 +257,12 @@ class AerialScenePainter extends CustomPainter {
   }
 
   void _paintPositioned(
-      Canvas c, Offset o, double usable, SpatialObject obj, double op) {
-    final r = _rangeToPx(obj.distanceM ?? 0, usable);
-    final theta = (obj.bearingDeg ?? 0) * math.pi / 180.0;
+      Canvas c, Size size, Offset o, double usable, SpatialObject obj, double op) {
+    final dist = obj.distanceM ?? math.sqrt(obj.relativeX! * obj.relativeX! + obj.relativeZ! * obj.relativeZ!);
+    final clamped = dist > maxRangeM;
+    final r = _rangeToPx(dist, usable);
+    final bearing = obj.bearingDeg ?? (math.atan2(obj.relativeX!, obj.relativeZ!) * 180.0 / math.pi);
+    final theta = bearing * math.pi / 180.0;
     final pos = Offset(o.dx + r * math.sin(theta), o.dy - r * math.cos(theta));
     final colour =
         (kThreatColour[obj.threatLevel] ?? kThreatColour[0]!).withValues(alpha: op);
@@ -263,8 +270,6 @@ class AerialScenePainter extends CustomPainter {
     if (obj.distanceIsTrustworthy) {
       c.drawCircle(pos, 7, Paint()..color = colour);
     } else {
-      // Hollow: real intrinsics, but the object's height was a guess. Same geometry, much weaker
-      // number, and the operator must be able to see which is which at a glance.
       c.drawCircle(
         pos,
         7,
@@ -274,23 +279,33 @@ class AerialScenePainter extends CustomPainter {
           ..color = colour,
       );
     }
+    if (clamped) {
+      c.drawCircle(
+        pos,
+        10.5,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2
+          ..color = colour.withValues(alpha: 0.55 * op),
+      );
+    }
 
     if ((obj.closingSpeed ?? 0) > 0.3) {
-      // A short tail toward the user, so approach is visible without reading a number.
-      final back = Offset(pos.dx, pos.dy + 10);
+      // Radial closing tail pointing toward the user origin.
+      final back = Offset(pos.dx - 12 * math.sin(theta), pos.dy + 12 * math.cos(theta));
       c.drawLine(pos, back, Paint()..color = colour..strokeWidth = 2);
     }
 
-    final label = obj.distanceIsTrustworthy
-        ? '${obj.displayName} ${obj.distanceM!.toStringAsFixed(1)}m'
-        : '${obj.displayName} ~${obj.distanceM!.toStringAsFixed(1)}m';
-    _text(c, label, pos + const Offset(10, -6), op);
+    final distText = dist.isFinite ? '${dist.toStringAsFixed(1)}m' : '?m';
+    final prefix = obj.distanceIsTrustworthy ? '' : '~';
+    final suffix = clamped ? '+' : '';
+    _text(c, '${obj.displayName} $prefix$distText$suffix', pos + const Offset(10, -6), size, op);
   }
 
   /// No range exists for this object, so it is drawn on the rim as a direction. Placing it at a
   /// made-up distance would be the fabrication this whole file guards against.
   void _paintBearingOnly(
-      Canvas c, Offset o, double usable, SpatialObject obj, double op) {
+      Canvas c, Size size, Offset o, double usable, SpatialObject obj, double op) {
     final theta = (obj.bearingDeg ?? 0) * math.pi / 180.0;
     final r = usable * 0.97;
     final colour =
@@ -306,7 +321,7 @@ class AerialScenePainter extends CustomPainter {
         ..strokeWidth = 5
         ..color = colour,
     );
-    _text(c, '${obj.displayName} · direction only', centre + const Offset(8, -4), op);
+    _text(c, '${obj.displayName} · direction only', centre + const Offset(8, -4), size, op);
   }
 
   void _paintUser(Canvas c, Offset o, double op) {
@@ -319,20 +334,21 @@ class AerialScenePainter extends CustomPainter {
     c.drawPath(path, p);
   }
 
-  void _text(Canvas c, String s, Offset at, double op) {
-    TextPainter(
+  void _text(Canvas c, String s, Offset at, Size size, double op) {
+    final tp = TextPainter(
       text: TextSpan(
         text: s,
         style: TextStyle(
             fontSize: 10, color: Colors.white.withValues(alpha: 0.80 * op)),
       ),
       textDirection: TextDirection.ltr,
-    )
-      ..layout()
-      ..paint(c, at);
+    )..layout();
+    final dx = at.dx.clamp(4.0, math.max(4.0, size.width - tp.width - 4.0));
+    final dy = at.dy.clamp(4.0, math.max(4.0, size.height - tp.height - 4.0));
+    tp.paint(c, Offset(dx, dy));
   }
 
   @override
   bool shouldRepaint(covariant AerialScenePainter old) =>
-      old.scene != scene || old.stale != stale;
+      old.scene != scene || old.stale != stale || old.maxRangeM != maxRangeM;
 }

@@ -21,6 +21,9 @@ struct HybridDetection {
     bool isUnknownHazard; // True if detected via MOG2 motion outside semantic vocabulary
 };
 
+// Resolves the repository models/ directory relative to the loaded binary/module on all OSes.
+std::string GetModelsDir();
+
 class HybridVisionEngine {
 public:
     HybridVisionEngine();
@@ -30,6 +33,13 @@ public:
     void SetPrivacyMode(bool enable) { m_privacyMode = enable; }
     void SetCameraIntrinsics(float focalLengthPx) { if (focalLengthPx > 0.0f) m_focalLength = focalLengthPx; }
     float GetFocalLength() const { return m_focalLength; }
+    bool GetIntrinsics(float& fx, float& fy, float& cx, bool& hasReal) const {
+        fx = m_fx;
+        fy = m_fy;
+        cx = m_cx;
+        hasReal = m_hasRealIntrinsics;
+        return m_hasRealIntrinsics;
+    }
     bool IsHardwareAccelerated() const { return m_yoloAccelerated; }
     bool IsYoloLoaded() const { return m_yoloLoaded; }
 
@@ -65,4 +75,8 @@ private:
     std::vector<cv::Point2f> m_prevPoints;
 
     float m_focalLength;
+    float m_fx = 0.0f;
+    float m_fy = 0.0f;
+    float m_cx = 0.0f;
+    bool m_hasRealIntrinsics = false;
 };

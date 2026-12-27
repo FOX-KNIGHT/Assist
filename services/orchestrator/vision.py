@@ -97,7 +97,7 @@ class CognitiveVisionEngine:
 
                 cpu_cnt = os.cpu_count() or 2
                 n_threads = max(1, env_int("LLAMA_THREADS", max(1, cpu_cnt // 2)))
-                n_gpu_layers = env_int("VLM_GPU_LAYERS", -1)
+                n_gpu_layers = env_int("VLM_GPU_LAYERS", env_int("LLM_GPU_LAYERS", 0))
 
                 chat_handler = Llava15ChatHandler(clip_model_path=LLAVA_MMPROJ, verbose=False)
                 vqa_pipeline = Llama(

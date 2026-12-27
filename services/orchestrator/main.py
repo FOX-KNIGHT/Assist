@@ -58,6 +58,7 @@ haar_dest = HAAR_CASCADE
 import logging
 import json
 import math
+import threading
 # `time` was only ever imported inside three function bodies. The LATENCY-05 BFT cache and the LATENCY-07
 # Julia circuit breaker both need it at module scope (one in a method, one in a module-level
 # function), and a missing module-level import surfaces as NameError at the first timeout —
@@ -294,20 +295,50 @@ class _StdoutTee:
         self._source = source_label
         self._hub = hub
         self._buf = ""
+        self._lock = threading.Lock()
+
+    @property
+    def encoding(self):
+        return getattr(self._real, "encoding", "utf-8")
+
+    @property
+    def errors(self):
+        return getattr(self._real, "errors", "replace")
+
+    def writable(self):
+        return getattr(self._real, "writable", lambda: True)()
 
     def write(self, s):
-        self._real.write(s)
-        self._buf += s
-        while "\n" in self._buf:
-            line, self._buf = self._buf.split("\n", 1)
-            self._hub.append(self._source, line)
-        return len(s)
+        with self._lock:
+            self._real.write(s)
+            if isinstance(s, bytes):
+                s = s.decode(self.encoding or "utf-8", errors="replace")
+            self._buf += s
+            while "\n" in self._buf:
+                line, self._buf = self._buf.split("\n", 1)
+                self._hub.append(self._source, line)
+            return len(s)
 
     def flush(self):
         self._real.flush()
 
     def isatty(self):
         return getattr(self._real, "isatty", lambda: False)()
+
+
+def _scrub_json_value(value):
+    """Replace NaN/Inf floats with None recursively so JSON serialization stays strict RFC 8259."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _scrub_json_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_scrub_json_value(v) for v in value]
+    return value
+
+
+def _safe_json_dumps(obj) -> str:
+    return json.dumps(_scrub_json_value(obj), allow_nan=False)
 
 
 def _install_stdout_tee():
@@ -606,7 +637,7 @@ async def _face_lookup_and_react(frame_jpeg: bytes, manager) -> None:
     identification, and the enrolment dwell — so none of it belongs in the latency budget of a
     collision warning.
     """
-    global _face_annotation, _last_face_name, _last_face_ts
+    global _face_annotation, _last_face_name, _last_face_ts, _last_face_track_id
 
     face_result = await _recognize_face(frame_jpeg)
     if not face_result:
@@ -648,6 +679,7 @@ async def _face_lookup_and_react(frame_jpeg: bytes, manager) -> None:
     if f_state == "known" and f_name:
         _last_face_name = f_name
         _last_face_ts = now_ts
+        _last_face_track_id = getattr(manager, "_face_lookup_track_id", None)
 
     # FACE-02: offer to remember an unfamiliar face that stays in view.
     #
@@ -910,7 +942,12 @@ class ConnectionManager:
                 from model_paths import YOLO_ONNX
                 self.c_vision = GpuVisionEngine(YOLO_ONNX)
                 self.vision_engine_online = True
-                self.vision_backend_name = "gpu-cuda" if self.c_vision.on_gpu else "gpu-cpu"
+                if self.c_vision.on_gpu:
+                    self.vision_backend_name = "gpu-cuda"
+                elif getattr(self.c_vision, "on_coreml", False):
+                    self.vision_backend_name = "gpu-coreml"
+                else:
+                    self.vision_backend_name = "gpu-cpu"
                 logger.info(f"Vision engine online via GPU detector "
                             f"(backend={self.vision_backend_name}). "
                             f"Providers: {self.c_vision.providers}")
@@ -1052,6 +1089,7 @@ class ConnectionManager:
         # walking speed, an un-aged detection reports every obstacle ~15 cm further away than it
         # is. Carried per frame and used to forward-predict tracks before the Julia TTC call.
         self.last_frame_age_s = 0.0
+        self.last_frame_mono_ts = None
         self.last_frame_capture_ns = 0
         # ADMIN-05: the phone's fused rotation vector for the most recent frame, or None. Never
         # defaulted — an invented heading rotates the operator's whole scene.
@@ -1510,11 +1548,14 @@ class ConnectionManager:
 
         # Decode once and share. Every Python-side perception feature below needs pixels, and
         # decoding the same JPEG three times was the obvious way for this to get slow.
-        frame = None
-        try:
-            frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-        except Exception as e:
-            logger.warning(f"[Perception] Frame decode failed: {type(e).__name__}: {e}")
+        frame = getattr(self.c_vision, "last_frame_bgr", None)
+        if frame is None:
+            try:
+                frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+            except Exception as e:
+                logger.warning(f"[Perception] Frame decode failed: {type(e).__name__}: {e}")
+        if frame is not None:
+            self.last_frame_mono_ts = time.monotonic()
 
         # =========================================================================
         # 1b. FEATURE 22: SUB-MILLISECOND PERIPHERAL VISION OVERRIDE
@@ -1580,6 +1621,8 @@ class ConnectionManager:
         # =========================================================================
         if frame_age_s > 0.005:
             for det in cpp_detections:
+                if not (det.get("depth_from_real_intrinsics") and det.get("depth_is_trustworthy", True)):
+                    continue
                 depth = det.get("depth_m") or det.get("distance")
                 if depth is None:
                     continue
@@ -1589,6 +1632,8 @@ class ConnectionManager:
                 elif isinstance(vel_raw, (int, float)):
                     vz = float(vel_raw)
                 else:
+                    continue
+                if not (math.isfinite(float(depth)) and math.isfinite(vz)):
                     continue
                 predicted = forward_predict((float(depth),), (vz,), frame_age_s)[0]
                 det["depth_m_measured"] = float(depth)
@@ -1801,20 +1846,27 @@ class ConnectionManager:
         # the same monocular depth the C++ kinematics engine already computed.
         chair_dets = [d for d in cpp_detections if "chair" in d.get("label", "").lower()]
         if chair_dets:
+            frame_w_chair = float(frame.shape[1]) if frame is not None and frame.shape[1] > 0 else 640.0
             seats = []
             for d in chair_dets:
-                depth_m = float(d.get("depth_m") or d.get("distance") or 3.0)
+                if not (d.get("depth_from_real_intrinsics") and d.get("depth_is_trustworthy", True)):
+                    continue
+                raw_depth = d.get("depth_m") or d.get("distance")
+                if raw_depth is None or not math.isfinite(float(raw_depth)) or float(raw_depth) <= 0.0:
+                    continue
+                depth_m = float(raw_depth)
                 cx_px = d.get("x", 0) + d.get("width", 0) / 2.0
-                lateral_m = ((cx_px / 640.0) - 0.5) * depth_m * 1.2  # approx. horizontal FOV scaling
+                lateral_m = ((cx_px / frame_w_chair) - 0.5) * depth_m * 1.2
                 seats.append({
                     "label": "chair",
                     "occupied": bool(d.get("occupied", False)),
                     "x": lateral_m,
                     "y": depth_m,
                 })
-            chair_hint = self.routing_engine.chair_seating_finder((0.0, 0.0), seats)
-            if "No empty" not in chair_hint:
-                action_decision += f" | {chair_hint}"
+            if seats:
+                chair_hint = self.routing_engine.chair_seating_finder((0.0, 0.0), seats)
+                if "No empty" not in chair_hint:
+                    action_decision += f" | {chair_hint}"
                 
         # 2. ATM Skimmer Checks
         if "atm" in str(visual_cues).lower() or "keypad" in str(visual_cues).lower():
@@ -1982,6 +2034,8 @@ class ConnectionManager:
             julia_req = None
             try:
                 top = high_hazard_vehicles[0]
+                if not (top.get("depth_from_real_intrinsics") and top.get("depth_is_trustworthy", True)):
+                    raise ValueError("skip TTC dispatch: uncalibrated or untrustworthy depth")
                 mass_val = float(top.get("mass") or 0.0)
                 vel_raw = top.get("velocity")
                 if isinstance(vel_raw, (list, tuple)) and len(vel_raw) >= 3:
@@ -2094,12 +2148,12 @@ class ConnectionManager:
 
             # Blueprint #57 — is the surface we just flagged actually slippery?
             if any("Wet" in str(h) or "slippery" in str(h).lower() for h in dl_hazards):
-                # Deep-scan fix (preserved): `wet` is guaranteed bound whenever this executes —
-                # the dl_hazards check above can only be true when phase 2 (which sets `wet`) ran.
-                calls["slipperiness"] = {
-                    "type": "slipperiness",
-                    "optical_reflection": float(wet.get("spill_ratio", 0.9)),
-                }
+                _wet_info = locals().get("wet")
+                if isinstance(_wet_info, dict):
+                    calls["slipperiness"] = {
+                        "type": "slipperiness",
+                        "optical_reflection": float(_wet_info.get("spill_ratio", 0.9)),
+                    }
 
             # Blueprint #52 — a ball rolling across the path implies a child chasing it.
             balls = [d for d in cpp_detections if "ball" in str(d.get("label", "")).lower()]
@@ -2181,10 +2235,11 @@ class ConnectionManager:
         _elapsed_before_face_ms = (time.time() - start_time) * 1000
         # FACE-01: a rate limit plus a staleness valve, instead of a per-frame race the frame
         # always lost. See _FACE_REC_MIN_INTERVAL_S for why the old gate never opened.
-        global _face_last_attempt_ts, _last_face_name, _last_face_ts, _face_inflight
+        global _face_last_attempt_ts, _last_face_name, _last_face_ts, _last_face_track_id, _face_inflight
         if '_last_face_name' not in globals():
             _last_face_name = ""
             _last_face_ts = 0.0
+            _last_face_track_id = None
 
         _face_due = (time.time() - _face_last_attempt_ts) >= _FACE_REC_MIN_INTERVAL_S
         if _FACE_REC_ENABLED and person_dets and not _face_due:
@@ -2213,22 +2268,33 @@ class ConnectionManager:
             _face_last_attempt_ts = time.time()
             if not _face_inflight:
                 _face_inflight = True
+                _target_person = max(
+                    person_dets,
+                    key=lambda d: (d.get("w", d.get("width", 0)) * d.get("h", d.get("height", 0))),
+                    default=None,
+                )
+                self._face_lookup_track_id = (
+                    _target_person.get("track_id") or _target_person.get("id")
+                    if _target_person else None
+                )
                 _face_task = asyncio.get_running_loop().create_task(
                     _face_lookup_and_react(data, manager))
                 _face_task.add_done_callback(_face_task_done)
 
-        # Attach the cached face name to the largest person detection, holding it across the
-        # frames between lookups so the label does not flicker.
-        #
-        # FACE-04: as `person_name`, NOT by overwriting `label`. The label is consumed by
-        # `speech_composer._with_article`, which knows "person" -> "a person" and falls back to
-        # article-prefixing anything else — so overwriting it made the spoken hazard warning come
-        # out as "Move slightly right to avoid an ayush". A person's name is not a noun the
-        # obstacle grammar can decline, and the identity has its own utterance now anyway.
+        # Attach the cached face name to the matching tracked person detection, holding it across
+        # the frames between lookups so the label does not flicker — never reassigning a name onto
+        # a different person who walks closer when track IDs are present.
         if _FACE_REC_ENABLED and person_dets and _last_face_name and (time.time() - _last_face_ts) < 5.0:
-            largest_person = max(person_dets, key=lambda d: (d.get("w", d.get("width", 0)) * d.get("h", d.get("height", 0))), default=None)
-            if largest_person:
-                largest_person["person_name"] = _last_face_name
+            matched_person = None
+            if _last_face_track_id is not None:
+                matched_person = next(
+                    (d for d in person_dets if (d.get("track_id") or d.get("id")) == _last_face_track_id),
+                    None,
+                )
+            elif len(person_dets) == 1:
+                matched_person = person_dets[0]
+            if matched_person:
+                matched_person["person_name"] = _last_face_name
 
         _stage_times_ms["enrichment"] = round((time.time() - start_time) * 1000, 1)
 
@@ -2313,10 +2379,11 @@ class ConnectionManager:
         # Critical warnings are exempt: a stale HALT is still worth hearing, because the hazard
         # that triggered it is far more likely to still be there than not.
         frame_stale = (frame_age_s * 1000.0) > SPEECH_MAX_FRAME_AGE_MS
-        if frame_stale and urgency < 5:
+        _crit_u = getattr(speech_arbiter, "CRITICAL_URGENCY", 4)
+        if frame_stale and urgency < _crit_u:
             tts_response = {}
             action_decision += f" [SKIPPED - STALE FRAME {frame_age_s * 1000:.0f} ms]"
-        elif self.assistance_paused and urgency < 5:
+        elif self.assistance_paused and urgency < _crit_u:
             tts_response = {}
             action_decision += " [MUTED BY CAREGIVER - ROUTINE]"
         elif self.user_is_speaking:
@@ -2560,6 +2627,8 @@ class ConnectionManager:
                 # two things that silently invalidate every distance on screen. `derived`
                 # intrinsics are surfaced for the same reason (spec failure-mode table).
                 "frame_age_ms": round(frame_age_s * 1000.0, 1),
+                "frame_width": int(frame.shape[1]) if frame is not None else None,
+                "frame_height": int(frame.shape[0]) if frame is not None else None,
                 "vision_source": self.vision_sources.active,
                 "intrinsics_derived": bool(
                     getattr(self.vision_sources.current(), "intrinsics", None)
@@ -2676,9 +2745,11 @@ register_routers(app)
 
 g_privacy_mode = False
 g_privacy_notified = False
-
-class VoiceQuery(BaseModel):
-    query: str
+try:
+    import llm_factory as _llm_factory
+    _llm_factory.register_privacy_provider(lambda: g_privacy_mode)
+except Exception as _priv_err:
+    logger.warning(f"[Privacy] Could not register privacy provider with llm_factory: {_priv_err}")
 
 # VOICE-05. The spoken settings menu (PART 5).
 #
@@ -3129,7 +3200,7 @@ async def vision_capture_loop():
 
             await manager.broadcast_frame(blurred_bytes)   # VIDEO-06
             if telemetry_dict:
-                await manager.broadcast_telemetry(json.dumps(telemetry_dict))
+                await manager.broadcast_telemetry(_safe_json_dumps(telemetry_dict))
 
         except asyncio.CancelledError:
             break
@@ -3271,7 +3342,7 @@ async def _app_lifespan(_app: FastAPI):
         if _manager_instance is not None:
             _manager_instance.shutdown()
         try:
-            zmq_ctx.term()
+            zmq_ctx.destroy(linger=0)
         except Exception:
             pass
 
@@ -3336,7 +3407,7 @@ async def audio_ingestion_loop():
         CHUNK = 1024
         CHANNELS = 1
         RATE = 44100
-        manager.audio_processor.calibrate_environment(np.zeros(CHUNK, dtype=np.float32), RATE)
+        # Avoid calibrating on fake zeros at startup; ambient calibration happens on real audio.
 
         if HAS_PYAUDIO:
             p = pyaudio.PyAudio()
@@ -3447,29 +3518,39 @@ class UDPProtocol(asyncio.DatagramProtocol):
     def datagram_received(self, data, addr):
         global g_privacy_mode
         try:
-            msg = json.loads(data.decode('utf-8'))
+            raw_text = data.decode('utf-8')
+            if raw_text.startswith("AUTH "):
+                rest = raw_text[5:]
+                if "|" not in rest:
+                    logger.warning(f"[UDP Hub] Dropped malformed AUTH datagram from {addr}.")
+                    return
+                token, raw_text = rest.split("|", 1)
+                if not hmac.compare_digest(token, ipc_secret):
+                    logger.warning(f"[UDP Hub] Dropped unauthenticated UDP datagram from {addr}.")
+                    return
+            elif os.environ.get("ALLOW_UNAUTH_LOCAL_UDP", "0") != "1":
+                logger.warning(f"[UDP Hub] Dropped unauthenticated UDP datagram from {addr} (expected AUTH prefix).")
+                return
+            msg = json.loads(raw_text)
+            if not isinstance(msg, dict):
+                return
             if msg.get("type") == "scene":
-                # BUG-54: this datagram is the evidence that BlindAssistant.exe is running its own
-                # camera loop. Without recording it the standalone source reported itself dead
-                # forever, and `check_exclusive()` could not see the exact overlap — exe plus
-                # phone, or exe plus /ws/stream — that AR-01 exists to catch.
                 _exe_source = manager.vision_sources.sources.get("standalone_exe")
                 if _exe_source is not None:
                     _exe_source.mark_active()
 
                 labels = msg.get("labels", [])
-                if labels:
-                    manager.rag_orchestrator.process_scene(labels, location="Current Location")
-                    
-                    # Auto-trigger privacy mode for sensitive environments
-                    lower_labels = [l.lower() for l in labels]
+                if isinstance(labels, list) and labels:
+                    str_labels = [str(l) for l in labels]
+                    manager.rag_orchestrator.process_scene(str_labels, location="Current Location")
+                    lower_labels = [l.lower() for l in str_labels]
                     if any("atm" in l or "bank" in l for l in lower_labels) and not g_privacy_mode:
                         g_privacy_mode = True
                         print("[Semantic Router] Detected sensitive environment (ATM/Bank). Enabling Privacy Mode.")
-                
+
                 pedestrians = msg.get("pedestrians", [])
-                if pedestrians:
-                    asyncio.create_task(process_social_force(pedestrians))
+                if isinstance(pedestrians, list) and pedestrians:
+                    _track_task(asyncio.create_task(process_social_force(pedestrians)))
             elif msg.get("type") == "local_sos":
                 manager.tts_mixer.play_spatial_audio(
                     "NETWORK OFFLINE. LOCAL SOS FALLBACK ACTIVATED. PLAYING SIREN.", urgency=5)
@@ -3582,7 +3663,16 @@ async def rust_heartbeat_loop():
             r, w = await asyncio.open_connection('127.0.0.1', 9000)
             w.write(f"AUTH {os.environ['IPC_SECRET']}\n".encode('utf-8'))
             await w.drain()
-            print("[Rust Heartbeat] AUTH sent to Rust governance on :9000.")
+            # Brief EOF probe: Rust closes the socket immediately on AUTH failure.
+            try:
+                probe = await asyncio.wait_for(r.read(1), timeout=0.05)
+                if probe == b"":
+                    print("[Rust Heartbeat] AUTH rejected by Rust governance on :9000 (socket closed).")
+                    w.close()
+                    return None, None
+            except asyncio.TimeoutError:
+                pass
+            print("[Rust Heartbeat] Connected and authenticated to Rust governance on :9000.")
             return r, w
         except Exception as e:
             print(f"[Rust Heartbeat] Could not connect to Rust Governance: {e}")
@@ -3867,99 +3957,93 @@ async def rust_heartbeat_loop():
 async def zmq_hub_loop():
     print("[ZMQ Hub] Starting background task...")
     pull_socket = zmq_ctx.socket(zmq.PULL)
+    pull_socket.setsockopt(zmq.LINGER, 0)
     pull_socket.bind("tcp://127.0.0.1:5554")
-    
-    req_socket = zmq_ctx.socket(zmq.REQ)
-    req_socket.connect("tcp://127.0.0.1:5555")
 
-    # BUG-44 fix: the :9000 Rust connection and heartbeat send used to be set up and sent from
-    # right here, which meant the entire governance heartbeat only ran when a message arrived on
-    # this :5554 PULL socket. See rust_heartbeat_loop() below — it now owns that connection on its
-    # own independent clock, so governance keeps receiving real data whether or not anything is
-    # publishing to this dev-only feed (only mock_cpp_publisher.py ever has; Boot-System.bat does
-    # not start it, and neither production vision path — the pybind /ws/stream route nor the
-    # standalone exe's UDP :5558 telemetry — publishes here either).
     simulated_time_counter = 0
+    try:
+        while True:
+            try:
+                msg = await pull_socket.recv_json()
+                simulated_time_counter += 1
+                print(f"[ZMQ Hub] Received from C++: {msg}")
+                
+                # MOCK-03: the ADL scene tags are whatever the C++ core actually reported.
+                #
+                # This block used to splice ["stove", "hot", "on"] into the tag list on loop
+                # iterations 10-15 to demonstrate the appliance monitor, and the resulting warning was
+                # broadcast to the dashboard and the admin app as a genuine `adl_alert`. It was
+                # dormant rather than harmless — nothing but mock_cpp_publisher.py feeds :5554, and
+                # Boot-System.bat does not start it — but "unreachable today" is not a safety
+                # property, and an operator running the dev publisher would have seen a fabricated
+                # hot-stove emergency indistinguishable from a real one.
+                #
+                # Now behind the repo's existing Honesty flag (DEMO_MODE, see vision.py's BUG-6), and
+                # the injected tag says what it is, so even in a demo the alert text carries its own
+                # provenance.
+                scene_tags = [msg.get("label", "unknown")]
+                if _ADL_DEMO_INJECTION and 10 <= simulated_time_counter <= 15:
+                    scene_tags.extend(["stove", "hot", "on", "DEMO-INJECTED"])
 
-    while True:
-        try:
-            msg = await pull_socket.recv_json()
-            simulated_time_counter += 1
-            print(f"[ZMQ Hub] Received from C++: {msg}")
-            
-            # MOCK-03: the ADL scene tags are whatever the C++ core actually reported.
-            #
-            # This block used to splice ["stove", "hot", "on"] into the tag list on loop
-            # iterations 10-15 to demonstrate the appliance monitor, and the resulting warning was
-            # broadcast to the dashboard and the admin app as a genuine `adl_alert`. It was
-            # dormant rather than harmless — nothing but mock_cpp_publisher.py feeds :5554, and
-            # Boot-System.bat does not start it — but "unreachable today" is not a safety
-            # property, and an operator running the dev publisher would have seen a fabricated
-            # hot-stove emergency indistinguishable from a real one.
-            #
-            # Now behind the repo's existing Honesty flag (DEMO_MODE, see vision.py's BUG-6), and
-            # the injected tag says what it is, so even in a demo the alert text carries its own
-            # provenance.
-            scene_tags = [msg.get("label", "unknown")]
-            if _ADL_DEMO_INJECTION and 10 <= simulated_time_counter <= 15:
-                scene_tags.extend(["stove", "hot", "on", "DEMO-INJECTED"])
+                adl_warning = manager.adl_monitor.check_appliance_state(scene_tags, 40.0)
+                if "WARNING" in adl_warning or "CRITICAL" in adl_warning:
+                    manager.xai.log_reasoning("Triggered ADL Alert", adl_warning)
+                    print(f"[ADL Monitor] {adl_warning}")
+                    await manager.broadcast_telemetry(_safe_json_dumps({
+                        "type": "adl_alert",
+                        "severity": "critical" if "CRITICAL" in adl_warning else "warning",
+                        "message": adl_warning
+                    }))
+                
+                if msg.get("label") in ["bus", "car", "truck"]:
+                    # [DEPRECATED] UDP Julia physics dispatch removed in Phase 2.
+                    # The canonical physics dispatch is now handled strictly in process_video_frame
+                    # via pybind11 to prevent duplicated and inconsistent hazard routing.
+                    print(f"[ZMQ Hub] Skipped UDP Julia physics dispatch for {msg['label']} (Deprecated path).")
+                
+                # Use actual CPU usage as proxy for thermal load, for the dashboard's mock-driven
+                # cognitive_agents feed below (SC-02 caregiver webhook and the Rust send itself now
+                # live in rust_heartbeat_loop(), driven by real per-frame data — see BUG-44 fix).
+                real_thermal = _read_cpu_temp_c() or 40.0
 
-            adl_warning = manager.adl_monitor.check_appliance_state(scene_tags, 40.0)
-            if "WARNING" in adl_warning or "CRITICAL" in adl_warning:
-                manager.xai.log_reasoning("Triggered ADL Alert", adl_warning)
-                print(f"[ADL Monitor] {adl_warning}")
-                await manager.broadcast_telemetry(json.dumps({
-                    "type": "adl_alert",
-                    "severity": "critical" if "CRITICAL" in adl_warning else "warning",
-                    "message": adl_warning
-                }))
-            
-            if msg.get("label") in ["bus", "car", "truck"]:
-                # [DEPRECATED] UDP Julia physics dispatch removed in Phase 2.
-                # The canonical physics dispatch is now handled strictly in process_video_frame
-                # via pybind11 to prevent duplicated and inconsistent hazard routing.
-                print(f"[ZMQ Hub] Skipped UDP Julia physics dispatch for {msg['label']} (Deprecated path).")
-            
-            # Use actual CPU usage as proxy for thermal load, for the dashboard's mock-driven
-            # cognitive_agents feed below (SC-02 caregiver webhook and the Rust send itself now
-            # live in rust_heartbeat_loop(), driven by real per-frame data — see BUG-44 fix).
-            real_thermal = _read_cpu_temp_c() or 40.0
-
-            # Phase 7: Dynamic Agent States based on context
-            agent_label = msg.get("label", "unknown")
-            
-            # BUG-3 fix: Define social_status and social_state before use.
-            # Previously these were referenced but never defined, causing silent NameError
-            # on every loop iteration (swallowed by the bare except Exception below).
-            social_status = f"Monitoring {agent_label}" if agent_label != "unknown" else "Idle"
-            social_state = "active" if agent_label != "unknown" else "idle"
-            
-            msg["cognitive_agents"] = {
-                "temporal_planner": {
-                    "name": "Temporal Planner",
-                    "status": "Step 3: Navigating Hallway",
-                    "state": "active"
-                },
-                "symbiotic_hitl": {
-                    "name": "Symbiotic HITL",
-                    "status": "Optimal conditions",
-                    "state": "active"
-                },
-                "social_dynamics": {
-                    "name": "Social Dynamics",
-                    "status": social_status,
-                    "state": social_state
+                # Phase 7: Dynamic Agent States based on context
+                agent_label = msg.get("label", "unknown")
+                
+                # BUG-3 fix: Define social_status and social_state before use.
+                # Previously these were referenced but never defined, causing silent NameError
+                # on every loop iteration (swallowed by the bare except Exception below).
+                social_status = f"Monitoring {agent_label}" if agent_label != "unknown" else "Idle"
+                social_state = "active" if agent_label != "unknown" else "idle"
+                
+                msg["cognitive_agents"] = {
+                    "temporal_planner": {
+                        "name": "Temporal Planner",
+                        "status": "Step 3: Navigating Hallway",
+                        "state": "active"
+                    },
+                    "symbiotic_hitl": {
+                        "name": "Symbiotic HITL",
+                        "status": "Optimal conditions",
+                        "state": "active"
+                    },
+                    "social_dynamics": {
+                        "name": "Social Dynamics",
+                        "status": social_status,
+                        "state": social_state
+                    }
                 }
-            }
-            
-            # Broadcast to React Dashboard
-            await manager.broadcast_telemetry(json.dumps({"type": "telemetry", "data": msg}))
-            
-        except asyncio.CancelledError:
-            break
-        except Exception as e:
-            print(f"[ZMQ Hub Error] {e}")
-            await asyncio.sleep(1)
+                
+                # Broadcast to React Dashboard
+                await manager.broadcast_telemetry(_safe_json_dumps({"type": "telemetry", "data": msg}))
+
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                print(f"[ZMQ Hub Error] {e}")
+                await asyncio.sleep(1)
+    finally:
+        pull_socket.close(linger=0)
 
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+    import run_server
+    run_server.main()

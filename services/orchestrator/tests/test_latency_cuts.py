@@ -412,7 +412,7 @@ class TestSpeechBehaviour:
         src = inspect.getsource(main.ConnectionManager._process_video_frame_inner)
         body = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
         assert "SPEECH_MAX_FRAME_AGE_MS" in body
-        assert "frame_stale and urgency < 5" in body, "a stale CRITICAL alert must still speak"
+        assert "frame_stale and urgency < _crit_u" in body, "a stale CRITICAL alert must still speak"
 
     def test_speech_rate_is_slower_than_pyttsx3_default(self):
         import audio

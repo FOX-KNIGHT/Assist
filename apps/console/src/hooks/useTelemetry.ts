@@ -4,7 +4,7 @@
  * where they can be tested without rendering anything.
  */
 
-import { useCallback, useEffect, useReducer } from 'react';
+import { useCallback, useEffect, useReducer, useRef } from 'react';
 import type { LogEntry, Severity } from '../lib/types';
 import {
   EMPTY_FACE,
@@ -69,17 +69,21 @@ export function useTelemetry({
     (logs) => initialLiveState(logs ?? []),
   );
 
+  const onRejectedRef = useRef(onRejected);
+  const createSocketRef = useRef(createSocket);
+  useEffect(() => {
+    onRejectedRef.current = onRejected;
+    createSocketRef.current = createSocket;
+  });
+
   useEffect(() => {
     if (!enabled) return;
     const client = startTelemetryClient({
-      createSocket,
+      createSocket: createSocketRef.current,
       onEvent: dispatch,
-      onRejected,
+      onRejected: () => onRejectedRef.current(),
     });
     return () => client.stop();
-    // `onRejected` and `createSocket` are stable for this surface; re-running on
-    // every render would tear the socket down between frames.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled]);
 
   const appendLog = useCallback((severity: Severity, text: string) => {

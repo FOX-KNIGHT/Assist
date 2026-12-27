@@ -68,7 +68,6 @@ def download_hf_file(repo_id: str, filename: str, dest_dir: str) -> str:
             repo_id=repo_id,
             filename=filename,
             local_dir=dest_dir,
-            local_dir_use_symlinks=False,
         )
         print(f"  [OK] Downloaded: {filename}")
         return cached_path
@@ -91,7 +90,7 @@ def main():
     # ------------------------------------------------------------------ #
     # 1. Haar Cascade (fast traditional CV — face blurring / privacy)
     # ------------------------------------------------------------------ #
-    print("\n[1/5] Haar Cascade Frontal Face Classifier")
+    print("\n[1/6] Haar Cascade Frontal Face Classifier")
     haar_url = (
         "https://raw.githubusercontent.com/opencv/opencv/master/"
         "data/haarcascades/haarcascade_frontalface_default.xml"
@@ -102,7 +101,7 @@ def main():
     # 2. YOLO11s  (upgraded from YOLOv8n — better accuracy + speed)
     #    C++ engine loads via OpenCV DNN from models/yolo11s.onnx
     # ------------------------------------------------------------------ #
-    print("\n[2/5] YOLO11s Object Detection Model")
+    print("\n[2/6] YOLO11s Object Detection Model")
     yolo_pt_url = "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11s.pt"
     yolo_pt_dest = os.path.join(models_dir, "yolo11s.pt")
     yolo_onnx_dest = YOLO_ONNX
@@ -133,7 +132,7 @@ def main():
         except ImportError:
             print("  [WARN] ultralytics not installed — cannot auto-export to ONNX.")
             print("         Run: pip install ultralytics")
-            print("         Then: python -c \"from ultralytics import YOLO; YOLO('models/yolo11s.pt').export(format='onnx')\"")
+            print("         Then: python -c \"from ultralytics import YOLO; YOLO('models/yolo11s.pt').export(format='onnx', imgsz=416)\"")
         except Exception as e:
             print(f"  [ERROR] ONNX export failed: {e}")
     else:
@@ -143,7 +142,7 @@ def main():
     # 3. LLaVA-v1.5-7b Main Weights  (~4.1 GB)
     #    Features 125 (currency auth) + 132 (medication verification)
     # ------------------------------------------------------------------ #
-    print("\n[3/5] LLaVA-v1.5-7b Main Weights (Features 125 & 132) — ~4.1 GB")
+    print("\n[3/6] LLaVA-v1.5-7b Main Weights (Features 125 & 132) — ~4.1 GB")
     download_hf_file(
         repo_id="mys/ggml_llava-v1.5-7b",
         filename=os.path.basename(LLAVA_WEIGHTS),
@@ -154,7 +153,7 @@ def main():
     # 4. LLaVA CLIP Projection Model  (~624 MB)
     #    Required by Llava15ChatHandler alongside the main weights
     # ------------------------------------------------------------------ #
-    print("\n[4/5] LLaVA CLIP Projection Model (mmproj) — ~624 MB")
+    print("\n[4/6] LLaVA CLIP Projection Model (mmproj) — ~624 MB")
     download_hf_file(
         repo_id="mys/ggml_llava-v1.5-7b",
         filename=os.path.basename(LLAVA_MMPROJ),
@@ -165,7 +164,7 @@ def main():
     # 5. Mistral-7B-Instruct Q4_K_M  (~4.1 GB)
     #    BFT Agent (agents.py) — replaces facebook/bart-large-mnli NLI
     # ------------------------------------------------------------------ #
-    print("\n[5/5] Mistral-7B-Instruct-v0.2-Q4_K_M (BFT Agent) — ~4.1 GB")
+    print("\n[5/6] Mistral-7B-Instruct-v0.2-Q4_K_M (BFT Agent) — ~4.1 GB")
     download_hf_file(
         repo_id="TheBloke/Mistral-7B-Instruct-v0.2-GGUF",
         filename=os.path.basename(MISTRAL),
@@ -189,7 +188,10 @@ def main():
         )
         if got and os.path.exists(got):
             import shutil
-            shutil.copy(got, DEPTH_MODEL)
+            shutil.move(got, DEPTH_MODEL)
+            onnx_subdir = os.path.dirname(got)
+            if os.path.isdir(onnx_subdir) and not os.listdir(onnx_subdir):
+                os.rmdir(onnx_subdir)
             print(f"  [OK] Installed as {os.path.basename(DEPTH_MODEL)}")
 
     # ------------------------------------------------------------------ #
@@ -217,7 +219,7 @@ def main():
     print()
     if all_ok:
         print("All models present. You can now start the system.")
-        print("  Boot: cargo run --release (Rust), julia bridge.jl (Julia), python main.py (Python)")
+        print("  macOS/Linux: scripts/boot-mac.sh   |   Windows: scripts/Boot-System.bat")
     else:
         print("Some models are missing. Re-run this script to retry downloads.")
         print("huggingface_hub will resume from where it left off.")

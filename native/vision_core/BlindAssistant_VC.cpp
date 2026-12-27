@@ -10,7 +10,9 @@
 #include <string>
 #include <vector>
 #include <sstream>
+#include <atomic>
 #include <iomanip>
+#include <thread>
 
 #include "VoiceGuidance.h"
 #include "KinematicsEngine.h"
@@ -31,7 +33,7 @@
 static VoiceGuidance g_voice;
 #include "SafetyConstants.h"
 static KinematicsEngine g_kinematics(Safety::DEFAULT_FOCAL_LENGTH_PX, Safety::DEFAULT_FRAME_WIDTH);
-static KalmanTracker g_tracker(6, 0.22f);
+static KalmanTracker g_tracker(Safety::MAX_MISSED_FRAMES, Safety::IOU_THRESHOLD);
 static OccupancyGrid g_grid(0.45f);
 static HybridVisionEngine g_vision;
 
@@ -46,66 +48,75 @@ static bool g_fastSpeechRate = false;
 static SOCKET g_udpSocket = INVALID_SOCKET;
 static sockaddr_in g_pythonAddr;
 static ULONGLONG g_lastTelemetryTick = 0;
+static std::atomic<bool> g_cmdRunning{false};
+static std::thread g_cmdThread;
+static SOCKET g_cmdSocket = INVALID_SOCKET;
 
 void InitTelemetrySocket() {
+    float fx = 0.0f, fy = 0.0f, cx = 0.0f;
+    bool hasReal = false;
+    if (g_vision.GetIntrinsics(fx, fy, cx, hasReal)) {
+        g_kinematics.SetIntrinsics(fx, fy, cx, Safety::DEFAULT_FRAME_WIDTH);
+    }
+
     WSADATA wsaData;
     if (WSAStartup(MAKEWORD(2, 2), &wsaData) == 0) {
         g_udpSocket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         g_pythonAddr.sin_family = AF_INET;
-        // BUG-1 fix: :5558 is the dedicated UDP telemetry channel.
-        // Python's udp_telemetry_loop binds :5558; ZMQ PULL stays on :5554 (ZMQ-native only).
         g_pythonAddr.sin_port = htons(5558);
         inet_pton(AF_INET, "127.0.0.1", &g_pythonAddr.sin_addr);
 
-        // Option B: C++ UDP Listener for semantic audio commands (e.g., from Julia/Python)
-        std::thread([]() {
+        g_cmdRunning.store(true);
+        g_cmdThread = std::thread([]() {
             SOCKET recvSocket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
             if (recvSocket == INVALID_SOCKET) return;
-            
-            sockaddr_in localAddr;
+            DWORD timeoutMs = 250;
+            setsockopt(recvSocket, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeoutMs, sizeof(timeoutMs));
+            g_cmdSocket = recvSocket;
+
+            sockaddr_in localAddr{};
             localAddr.sin_family = AF_INET;
             localAddr.sin_port = htons(5557);
             inet_pton(AF_INET, "127.0.0.1", &localAddr.sin_addr);
-            
+
             if (bind(recvSocket, (sockaddr*)&localAddr, sizeof(localAddr)) != 0) {
                 std::cerr << "[CRITICAL ERROR] Failed to bind C++ UDP command listener. Port may be in use." << std::endl;
+                closesocket(recvSocket);
+                g_cmdSocket = INVALID_SOCKET;
                 return;
             }
-            
+
             char* envSecret = nullptr;
             size_t len = 0;
             std::string expectedAuth;
-            if (_dupenv_s(&envSecret, &len, "IPC_SECRET") == 0 && envSecret != nullptr && std::string(envSecret) != "default_secret") {
+            if (_dupenv_s(&envSecret, &len, "IPC_SECRET") == 0 && envSecret != nullptr && std::string(envSecret) != "default_secret" && envSecret[0] != '\0') {
                 expectedAuth = "AUTH " + std::string(envSecret) + "|";
                 free(envSecret);
             } else {
                 std::cerr << "[CRITICAL ERROR] IPC_SECRET missing or insecure. C++ UDP command listener disabled for safety." << std::endl;
                 if (envSecret != nullptr) free(envSecret);
+                closesocket(recvSocket);
+                g_cmdSocket = INVALID_SOCKET;
                 return;
             }
-            
+
             ULONGLONG lastCmdTick = 0;
             char buffer[512];
-            while (true) {
+            while (g_cmdRunning.load()) {
                 int bytesIn = recv(recvSocket, buffer, 511, 0);
                 if (bytesIn > 0) {
                     buffer[bytesIn] = '\0';
                     std::string payload(buffer);
+                    while (!payload.empty() && (payload.back() == '\n' || payload.back() == '\r')) {
+                        payload.pop_back();
+                    }
                     if (payload.find(expectedAuth) == 0) {
-                        ULONGLONG now = GetTickCount64();
-                        if (now - lastCmdTick < 500) continue; // SEC-02: Rate limit commands
-                        lastCmdTick = now;
-                        
                         std::string cmd = payload.substr(expectedAuth.length());
-                        // BUG-35 fix: only PRIVACY_ON/OFF were recognised. Every other command fell
-                        // into the else branch, which converted the raw token to wide chars and
-                        // spoke it verbatim at WARNING priority. Python's GAP-4 "fix" sends
-                        // SOS_ALERT and EMERGENCY_DETECTED down this channel on vocal-panic and
-                        // medical-distress detection — so a user in genuine distress heard SAPI
-                        // pronounce the string "SOS underscore ALERT", at a priority low enough to
-                        // be suppressed by the cooldown gate and unable to purge the speech queue.
-                        // Machine tokens are now mapped to real spoken sentences at the priority
-                        // their severity demands.
+                        const bool isCritical = (cmd == "SOS_ALERT" || cmd == "EMERGENCY_DETECTED" || cmd == "PRIVACY_ON");
+                        ULONGLONG now = GetTickCount64();
+                        if (!isCritical && (now - lastCmdTick < 500)) continue;
+                        lastCmdTick = now;
+
                         std::wstring wcmd;
                         AlertPriority prio = AlertPriority::WARNING;
                         bool speak = true;
@@ -131,15 +142,10 @@ void InitTelemetrySocket() {
                             wcmd = L"A person is following unusually close to you.";
                             prio = AlertPriority::WARNING;
                         } else if (cmd.rfind("SAY:", 0) == 0) {
-                            // Explicit prose channel for Python-generated guidance
-                            // (e.g. the social-force nudges "Keep slightly right").
                             std::string text = cmd.substr(4);
                             wcmd.assign(text.begin(), text.end());
                             prio = AlertPriority::WARNING;
                         } else {
-                            // SEC-06: never speak an unrecognised token at the user. An unknown
-                            // command means the two ends have drifted out of sync — log it for the
-                            // operator rather than reading protocol noise aloud to a blind user.
                             std::cerr << "[UDP CMD] Ignoring unrecognised command: " << cmd << std::endl;
                             speak = false;
                         }
@@ -150,8 +156,26 @@ void InitTelemetrySocket() {
                     }
                 }
             }
-        }).detach();
+            closesocket(recvSocket);
+            g_cmdSocket = INVALID_SOCKET;
+        });
     }
+}
+
+void ShutdownTelemetrySocket() {
+    g_cmdRunning.store(false);
+    if (g_cmdSocket != INVALID_SOCKET) {
+        closesocket(g_cmdSocket);
+        g_cmdSocket = INVALID_SOCKET;
+    }
+    if (g_cmdThread.joinable()) {
+        g_cmdThread.join();
+    }
+    if (g_udpSocket != INVALID_SOCKET) {
+        closesocket(g_udpSocket);
+        g_udpSocket = INVALID_SOCKET;
+    }
+    WSACleanup();
 }
 
 void EnsureCameraOpen(HWND hwnd) {
@@ -171,6 +195,12 @@ void EnsureCameraOpen(HWND hwnd) {
 void DrawMatToHDC(HDC hdc, const cv::Mat& mat, const RECT& targetRect) {
     if (mat.empty()) return;
     cv::Mat displayMat = mat;
+    if (!displayMat.isContinuous() || ((displayMat.cols * displayMat.elemSize()) % 4) != 0) {
+        int alignedW = (displayMat.cols + 3) & ~3;
+        cv::Mat padded(displayMat.rows, alignedW, displayMat.type(), cv::Scalar(0, 0, 0));
+        displayMat.copyTo(padded(cv::Rect(0, 0, displayMat.cols, displayMat.rows)));
+        displayMat = padded;
+    }
 
     BITMAPINFO bmi = { 0 };
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -325,7 +355,8 @@ void DrawCyberCockpitHUD(HDC hdc, const RECT& r) {
     LineTo(hdc, headerBox.right, headerBox.bottom);
 
     SetTextColor(hdc, RGB(0, 220, 255));
-    TextOutW(hdc, headerBox.left + 15, headerBox.top + 9, L"[LIVE 30 FPS]  DRDO BLIND-ASSISTANT VC++  |  REAL-TIME SPATIAL VISION & ACOUSTIC NAVIGATION COCKPIT", 97);
+    const wchar_t* hdr = L"[LIVE 30 FPS]  DRDO BLIND-ASSISTANT VC++  |  REAL-TIME SPATIAL VISION & ACOUSTIC NAVIGATION COCKPIT";
+    TextOutW(hdc, headerBox.left + 15, headerBox.top + 9, hdr, (int)wcslen(hdr));
 
     // 2. High-Tech Video Frame Border around Camera Feed
     RECT videoFrame = { 23, 63, 667, 547 };
@@ -363,7 +394,8 @@ void DrawCyberCockpitHUD(HDC hdc, const RECT& r) {
     RECT rC = { radarBox.left + 125, radarBox.top + 48, radarBox.left + 235, radarBox.top + 98 };
     FillRect(hdc, &rC, bCenter);
     DeleteObject(bCenter);
-    TextOutW(hdc, rC.left + 15, rC.top + 16, g_currentStatus.centerOccupied ? L"CENTER HAZ!" : L"CENTER CLR", 10);
+    const wchar_t* centerTxt = g_currentStatus.centerOccupied ? L"CENTER HAZ!" : L"CENTER CLR";
+    TextOutW(hdc, rC.left + 15, rC.top + 16, centerTxt, (int)wcslen(centerTxt));
 
     // Right Corridor Pill
     COLORREF rightColor = g_currentStatus.rightOccupied ? RGB(220, 55, 55) : RGB(28, 175, 95);
@@ -542,6 +574,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     case WM_DESTROY:
         KillTimer(hwnd, ID_TIMER_FRAME);
+        ShutdownTelemetrySocket();
         if (g_pCapture) {
             g_pCapture->release();
             delete g_pCapture;

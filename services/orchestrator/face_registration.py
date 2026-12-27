@@ -352,6 +352,13 @@ class FaceRegistrationDialogue:
         self._declined_until = 0.0
         self._declined_encounter = None
 
+    def open_manual_name_prompt(self, frame_jpeg: "bytes | None") -> None:
+        """Enter AWAITING_NAME immediately for a manual registration request."""
+        self.request_manual_registration()
+        self.pending_frame_jpeg = frame_jpeg
+        self.state = AWAITING_NAME
+        self._asked_at = self._clock()
+
     @property
     def auto_paused_for_multiple_people(self) -> bool:
         return self._auto_paused_multi

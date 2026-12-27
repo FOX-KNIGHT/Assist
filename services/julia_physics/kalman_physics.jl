@@ -112,7 +112,7 @@ function predict_bounce_trajectory(mass::Float64, init_velocity::Vector{Float64}
     # Calculate bounce trajectory over a topographical floor to predict final resting coordinate.
     # Simple physics kinematics: d = vt + 0.5at^2
     gravity = 9.81
-    time_to_fall = sqrt((2 * drop_height) / gravity)
+    time_to_fall = sqrt((2 * max(0.0, drop_height)) / gravity)
     bounce_velocity = abs(init_velocity[2] - (gravity * time_to_fall)) * restitution
     
     # Calculate horizontal displacement during bounce
@@ -138,6 +138,7 @@ function calculate_trailer_swing(velocity::Float64, turning_radius::Float64, tra
     
     if abs(outward_swing) > 1.2
         println("[JULIA-PHYSICS] WARNING: Large vehicle trailer swing encroaching sidewalk! Swing: ", outward_swing)
+        flush(stdout)
     end
     
     return outward_swing

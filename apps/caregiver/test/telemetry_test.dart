@@ -8,6 +8,9 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guardian_admin/geo.dart';
+import 'package:guardian_admin/guidance.dart';
+import 'package:guardian_admin/spatial.dart';
+import 'package:http/http.dart' as http;
 import 'package:maplibre/maplibre.dart';
 import 'package:guardian_admin/telemetry.dart';
 
@@ -71,12 +74,62 @@ void main() {
     });
   });
 
-  group('link URL', () {
-    test('builds a ws:// telemetry URL with the token escaped', () {
+  group('link URL and guidance helpers', () {
+    test('builds a ws:// or wss:// telemetry URL with the token escaped', () {
       final c = TelemetryClient(host: '192.168.1.20:8000', key: 'a b/c');
-      // Reached through connect() in production; asserted here via the same host handling.
-      expect(c.host, '192.168.1.20:8000');
-      expect(Uri.encodeComponent('a b/c'), 'a%20b%2Fc');
+      expect(c.telemetryUri.toString(), 'ws://192.168.1.20:8000/ws/telemetry?token=a+b%2Fc');
+
+      final sec = TelemetryClient(host: 'https://nav.example.com/', key: 'k');
+      expect(sec.telemetryUri.toString(), 'wss://nav.example.com/ws/telemetry?token=k');
+    });
+
+    test('normalizeEngineUri handles schemes and trailing slashes', () {
+      expect(
+        normalizeEngineUri('http://10.0.2.2:8000///', path: 'api/guidance').toString(),
+        'http://10.0.2.2:8000/api/guidance',
+      );
+      expect(
+        normalizeEngineUri('wss://hub.example.com/', path: '/ws/telemetry', ws: true).toString(),
+        'wss://hub.example.com/ws/telemetry',
+      );
+    });
+
+    test('GuidanceClient generates distinct UUID v4 ids and reports HTTP 401 as unauthorized', () async {
+      final client = GuidanceClient(
+        host: '127.0.0.1:8000',
+        key: 'bad',
+        send: (_, __, ___) async => http.Response('{"detail":"nope"}', 401),
+      );
+      final id1 = client.nextCommandId();
+      final id2 = client.nextCommandId();
+      expect(id1, isNot(equals(id2)));
+      expect(RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$').hasMatch(id1), isTrue);
+
+      final res = await client.send(GuidanceType.stop);
+      expect(res.unauthorized, isTrue);
+      expect(res.outcome, GuidanceOutcome.error);
+    });
+
+    test('SpatialScene enforces schema support and includes engine ageMs in staleness', () {
+      final now = DateTime.fromMillisecondsSinceEpoch(10000);
+      final fresh = SpatialScene.fromTelemetry({
+        'spatial': {
+          'schema': 1,
+          'age_ms': 1400,
+          'object_ttl_ms': 1500,
+          'objects': [
+            {'object_class': 'chair', 'depth_confidence': 'measured', 'relative_x_m': 0.5, 'relative_z_m': 2.0, 'distance_m': 2.06}
+          ],
+        }
+      }, now: now)!;
+      expect(fresh.schemaSupported, isTrue);
+      expect(fresh.staleAt(now.add(const Duration(milliseconds: 50))), isFalse);
+      expect(fresh.staleAt(now.add(const Duration(milliseconds: 150))), isTrue);
+
+      final future = SpatialScene.fromTelemetry({
+        'spatial': {'schema': 99, 'objects': []}
+      }, now: now)!;
+      expect(future.schemaSupported, isFalse);
     });
   });
 

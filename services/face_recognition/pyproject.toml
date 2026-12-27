@@ -18,6 +18,11 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "python-dotenv>=1.0",
 
-    # HTTP client (used by python_engine to call this service — listed here for dev testing)
+    # HTTP client (used by orchestrator & dev testing)
     "httpx>=0.27",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
 ]

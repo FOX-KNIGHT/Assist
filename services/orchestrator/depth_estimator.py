@@ -120,9 +120,12 @@ class DepthEstimator:
 
         available = ort.get_available_providers()
         if providers is None:
+            import platform as _platform
             if "CUDAExecutionProvider" in available:
                 providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-            elif sys.platform == "darwin" and "CoreMLExecutionProvider" in available:
+            elif sys.platform == "win32" and "DmlExecutionProvider" in available:
+                providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+            elif sys.platform == "darwin" and _platform.machine() == "arm64" and "CoreMLExecutionProvider" in available:
                 providers = ["CoreMLExecutionProvider", "CPUExecutionProvider"]
             else:
                 providers = ["CPUExecutionProvider"]

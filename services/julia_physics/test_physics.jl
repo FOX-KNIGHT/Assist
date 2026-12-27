@@ -50,9 +50,8 @@ end
     bridge_src = read(joinpath(@__DIR__, "bridge.jl"), String)
     @test occursin("function warm_jit", bridge_src)
     @test occursin("warm_jit()", bridge_src)
-    # The socket probe is the part that actually fixed it.
-    @test occursin("5599", bridge_src)
-    # Warmup must happen before the real port opens, or the first client pays the compile.
+    # The socket probe uses an ephemeral port before binding the real endpoint.
+    @test occursin("tcp://127.0.0.1:*", bridge_src)
     @test findfirst("warm_jit()", bridge_src)[1] <
-          findfirst("tcp://127.0.0.1:5555", bridge_src)[1]
+          findfirst("ZMQ.bind(socket, endpoint)", bridge_src)[1]
 end

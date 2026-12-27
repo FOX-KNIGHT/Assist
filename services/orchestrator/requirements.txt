@@ -19,6 +19,7 @@ pyzmq==26.2.0
 python-dotenv==1.0.1
 psutil==6.0.0
 httpx>=0.27.0            # face_recognition_service proxy calls in main.py
+requests>=2.31.0         # mic_listener.py posts voice queries directly to /api/voice_query
 
 # --- Vision core ---
 opencv-python==4.10.0.84

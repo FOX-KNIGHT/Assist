@@ -115,12 +115,13 @@ class StreamState:
 
 
 class StreamReader(threading.Thread):
-    def __init__(self, state: StreamState, host: str, port: int, on_frame=None):
+    def __init__(self, state: StreamState, host: str, port: int, on_frame=None, wireless_secret: str | None = None):
         super().__init__(daemon=True, name="latency-stream")
         self.state = state
         self.host = host
         self.port = port
         self.on_frame = on_frame
+        self.wireless_secret = wireless_secret
         self._stop = threading.Event()
 
     def stop(self) -> None:
@@ -144,7 +145,7 @@ class StreamReader(threading.Thread):
         receiver.on_frame = handle
 
         try:
-            with SocketSource(self.host, self.port) as source:
+            with SocketSource(self.host, self.port, shared_secret=self.wireless_secret) as source:
                 self.state.connected = True
                 for packet in source.packets():
                     if self._stop.is_set():
@@ -152,12 +153,12 @@ class StreamReader(threading.Thread):
                     receiver.stats.packets += 1
                     try:
                         receiver._dispatch(packet)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        self.state.error = f"packet dispatch error: {exc}"
         except ConnectionRefusedError:
             self.state.error = (
                 f"connection refused on {self.host}:{self.port} — is capture running, "
-                f"and did you run `adb forward tcp:{self.port} tcp:{self.port}`?"
+                f"and did you run `adb forward tcp:{self.port} tcp:9000`?"
             )
         except Exception as exc:  # pragma: no cover
             self.state.error = str(exc)
@@ -231,7 +232,13 @@ class AutoLatency:
         self.flash_on = False
         self.finished = False
 
-        self.reader = StreamReader(self.state, args.host, args.port, on_frame=self.on_brightness)
+        self.reader = StreamReader(
+            self.state,
+            args.host,
+            args.port,
+            on_frame=self.on_brightness,
+            wireless_secret=getattr(args, "wireless_secret", None),
+        )
 
     def on_brightness(self, brightness: float, arrival: float) -> None:
         # Frame cadence is measured, not assumed: the sampling bias below depends
@@ -532,7 +539,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="BLIND Sensor Bridge latency harness")
     parser.add_argument("mode", choices=["auto", "compare", "counter"])
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=9000)
+    parser.add_argument("--port", type=int, default=9100)
+    parser.add_argument("--wireless-secret", default=os.environ.get("WIRELESS_SHARED_SECRET"))
     parser.add_argument("--samples", type=int, default=150,
                         help="auto mode: how many flashes to measure")
     parser.add_argument("--min-interval-ms", type=int, default=350)

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { cx } from '../lib/cx';
 import { fmtInt } from '../lib/format';
 import type { Detection, Telemetry } from '../lib/types';
@@ -9,26 +10,18 @@ interface VisionFeedProps {
   telemetry: Telemetry;
 }
 
-/**
- * Portrait 9:16 stage, letterboxed, never cropped.
- *
- * The previous build used `object-fit: cover` on a portrait phone frame inside
- * a landscape box, which is why the demo screenshots show a sideways face. A
- * monitoring instrument that silently crops the scene is worse than one that
- * shows bars: the caregiver cannot tell what was cut off.
- *
- * The inner `.feed__media` element is sized to the frame's *own* aspect ratio
- * rather than the stage's, so the detection overlay is exactly coincident with
- * the pixels it describes. Percentage positions taken against the letterboxed
- * stage would drift by the size of the bars.
- */
 export function VisionFeed({ frame, telemetry }: VisionFeedProps) {
-  const { frameWidth, frameHeight, detections } = telemetry;
+  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
+  const frameWidth =
+    telemetry.frameWidth && telemetry.frameWidth > 0
+      ? telemetry.frameWidth
+      : (naturalSize?.w ?? null);
+  const frameHeight =
+    telemetry.frameHeight && telemetry.frameHeight > 0
+      ? telemetry.frameHeight
+      : (naturalSize?.h ?? null);
   const haveFrameSize =
-    frameWidth !== null &&
-    frameHeight !== null &&
-    frameWidth > 0 &&
-    frameHeight > 0;
+    frameWidth !== null && frameHeight !== null && frameWidth > 0 && frameHeight > 0;
 
   return (
     <Card
@@ -40,23 +33,22 @@ export function VisionFeed({ frame, telemetry }: VisionFeedProps) {
       <div className="feed__stage">
         <div className="feed__frame">
           {frame ? (
-            <div
-              className="feed__media"
-              style={
-                haveFrameSize
-                  ? { aspectRatio: `${frameWidth} / ${frameHeight}` }
-                  : undefined
-              }
-            >
+            <div className="feed__media">
               <img
                 className="feed__img"
                 src={frame}
-                alt="Live camera frame from the assistant. Faces are blurred on the device before the frame leaves it."
+                alt="Live camera frame from the assistant hub."
+                onLoad={(e) => {
+                  const img = e.currentTarget;
+                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
+                  }
+                }}
               />
 
-              {haveFrameSize && detections.length > 0 ? (
+              {haveFrameSize && telemetry.detections.length > 0 ? (
                 <div className="feed__overlay">
-                  {detections.map((d, i) => (
+                  {telemetry.detections.map((d, i) => (
                     <DetectionBox
                       key={`${d.label}-${i}`}
                       detection={d}
@@ -89,7 +81,7 @@ export function VisionFeed({ frame, telemetry }: VisionFeedProps) {
               ? '—'
               : `${fmtInt(telemetry.frameAgeMs)} ms`}
           </Chip>
-          <Chip icon="blur">faces blurred on device</Chip>
+          <Chip icon="blur">privacy blur on hub</Chip>
           <Chip>source {telemetry.visionSource ?? '—'}</Chip>
         </div>
         <Chip
@@ -124,8 +116,16 @@ function DetectionBox({
   const width = clampPct((detection.width / frameWidth) * 100);
   const height = clampPct((detection.height / frameHeight) * 100);
   const hazard = detection.hazard_level >= 3;
-  // A box hugging the top edge would push its label out of the frame.
   const labelInside = top < 8;
+
+  let depthText = '';
+  if (detection.depth_is_relative) {
+    depthText = ' · rel';
+  } else if (detection.depth_m !== null && Number.isFinite(detection.depth_m)) {
+    depthText = detection.depth_is_trustworthy === false
+      ? ` · ~${detection.depth_m.toFixed(1)} m`
+      : ` · ${detection.depth_m.toFixed(1)} m`;
+  }
 
   return (
     <div
@@ -143,7 +143,7 @@ function DetectionBox({
     >
       <span className="det__label">
         {detection.label}
-        {detection.depth_m !== null ? ` · ${detection.depth_m.toFixed(1)} m` : ''}
+        {depthText}
       </span>
     </div>
   );

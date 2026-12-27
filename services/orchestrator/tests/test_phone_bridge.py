@@ -250,32 +250,35 @@ class TestGPSAccuracyHonesty:
 
     def test_standard_fix_is_not_reported_as_rtk(self, router):
         fix = router.parse_gps_nmea(
-            "$GNGGA,123519,2014.8680,N,08548.0660,E,1,08,0.9,545.4,M,46.9,M,,*47")
+            "$GNGGA,123519,2014.8680,N,08548.0660,E,1,08,0.9,545.4,M,46.9,M,,*5B")
         assert fix["is_rtk_fixed"] is False
         assert fix["fix_type"] == "standard GPS"
         assert fix["accuracy_m"] >= 4.0
 
     def test_rtk_fix_is_recognised(self, router):
         fix = router.parse_gps_nmea(
-            "$GNGGA,123519,2014.8680,N,08548.0660,E,4,08,0.9,545.4,M,46.9,M,,*47")
+            "$GNGGA,123519,2014.8680,N,08548.0660,E,4,08,0.9,545.4,M,46.9,M,,*5E")
         assert fix["is_rtk_fixed"] is True
         assert fix["accuracy_m"] < 0.1
 
     def test_poor_hdop_widens_the_accuracy_estimate(self, router):
         good = router.parse_gps_nmea(
-            "$GNGGA,123519,2014.8680,N,08548.0660,E,1,08,1.0,545.4,M,46.9,M,,*47")
+            "$GNGGA,123519,2014.8680,N,08548.0660,E,1,08,1.0,545.4,M,46.9,M,,*53")
         poor = router.parse_gps_nmea(
-            "$GNGGA,123519,2014.8680,N,08548.0660,E,1,08,4.0,545.4,M,46.9,M,,*47")
+            "$GNGGA,123519,2014.8680,N,08548.0660,E,1,08,4.0,545.4,M,46.9,M,,*56")
         assert poor["accuracy_m"] > good["accuracy_m"]
 
     def test_legacy_name_still_works(self, router):
         """Renaming must not break the existing call sites."""
         assert router.parse_rtk_gps_nmea(
-            "$GNGGA,123519,2014.8680,N,08548.0660,E,4,08,0.9,545.4,M,46.9,M,,*47"
+            "$GNGGA,123519,2014.8680,N,08548.0660,E,4,08,0.9,545.4,M,46.9,M,,*5E"
         )["latitude"] == pytest.approx(20.2478)
 
     def test_malformed_sentence_returns_empty(self, router):
         assert router.parse_gps_nmea("not a sentence") == {}
+        assert router.parse_gps_nmea(
+            "$GNGGA,123519,2014.8680,N,08548.0660,E,1,08,0.9,545.4,M,46.9,M,,*47"
+        ) == {}
 
 
 # ============================================================================================

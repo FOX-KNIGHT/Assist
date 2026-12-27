@@ -78,7 +78,7 @@ def send_clip(host: str, port: int, payload: bytes, fmt: int = FORMAT_WAV,
               timeout: float = 3.0, shared_secret: str | None = None) -> tuple[bool, str]:
     """One clip, in the exact framing the phone parses (supports optional wireless auth). Returns (ok, detail)."""
     sys.path.insert(0, os.path.join(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "python_engine"))
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "services", "orchestrator"))
     try:
         from phone_audio_client import PhoneAudioClient
         client = PhoneAudioClient(host=host, port=port, shared_secret=shared_secret)
@@ -179,7 +179,8 @@ def main() -> int:
                         help="Run against an in-process loopback server instead of the phone. "
                              "Verifies this tool and the wire format without a device.")
     parser.add_argument("--api-base", default=os.environ.get("API_BASE", "http://127.0.0.1:8000"))
-    parser.add_argument("--secret", default=os.environ.get("PHONE_BRIDGE_SECRET"))
+    parser.add_argument("--secret", default=(os.environ.get("PHONE_BRIDGE_SECRET")
+                                             or os.environ.get("WIRELESS_SHARED_SECRET")))
     parser.add_argument("--skip-orchestrator", action="store_true")
     args = parser.parse_args()
 
@@ -240,8 +241,8 @@ def main() -> int:
         print()
         print("  Wired setup, in order:")
         print("    1. adb devices                        # the phone must be listed as 'device'")
-        print("    2. Start capture IN THE APP           # :9001 binds with the capture session,")
-        print("                                          # not with the app being open")
+        print("    2. Start capture IN THE APP           # :9001 binds with the capture session")
+        print("                                          # (or independently when wireless audio starts)")
         print("    3. adb forward tcp:9101 tcp:9001")
         print()
         print("  Wireless setup:")

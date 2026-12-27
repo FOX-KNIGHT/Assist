@@ -71,21 +71,35 @@ class AudioPlaybackServer(
     private fun acceptLoop() {
         while (running) {
             try {
-                val bindAddress = WirelessConfig.bindAddress()
+                val wirelessEnabled = WirelessConfig.enabled
+                val secret = WirelessConfig.sharedSecret
+                if (wirelessEnabled && secret.isNullOrBlank()) {
+                    Log.e(TAG, "REFUSING wireless audio bind on 0.0.0.0 without a shared secret (fail closed); binding loopback")
+                }
+                val bindAddress = if (wirelessEnabled && !secret.isNullOrBlank()) {
+                    WirelessConfig.bindAddress()
+                } else {
+                    java.net.InetAddress.getByName("127.0.0.1")
+                }
                 val server = ServerSocket().apply {
                     reuseAddress = true
                     bind(java.net.InetSocketAddress(bindAddress, port), BACKLOG)
                 }
                 serverSocket = server
                 Log.i(TAG, "listening on ${bindAddress.hostAddress}:$port" +
-                        (if (WirelessConfig.enabled) " (wireless)" else " (loopback)"))
+                        (if (wirelessEnabled && !secret.isNullOrBlank()) " (wireless)" else " (loopback)"))
 
                 while (running) {
                     val client: Socket = server.accept()
                     Log.i(TAG, "accepted audio connection from ${client.remoteSocketAddress}")
-                    val secret = WirelessConfig.sharedSecret
-                    if (WirelessConfig.enabled && secret != null) {
-                        if (!ConnectionAuthenticator.authenticateServer(client, secret)) {
+                    if (WirelessConfig.enabled) {
+                        val activeSecret = WirelessConfig.sharedSecret
+                        if (activeSecret.isNullOrBlank()) {
+                            Log.w(TAG, "rejected wireless audio connection: secret missing (fail closed)")
+                            try { client.close() } catch (_: Exception) {}
+                            continue
+                        }
+                        if (!ConnectionAuthenticator.authenticateServer(client, activeSecret)) {
                             Log.w(TAG, "rejected unauthenticated wireless audio connection from " +
                                     "${client.remoteSocketAddress}")
                             try { client.close() } catch (_: Exception) {}

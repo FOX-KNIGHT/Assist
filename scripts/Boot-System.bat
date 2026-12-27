@@ -149,20 +149,20 @@ if not errorlevel 1 (
 echo.
 
 echo [1/5] Booting Rust Safety Governance Daemon...  (-^> logs\rust.log)
-start "Rust Watchdog" cmd /k "cd /d %ROOT%\native\safety_governance && ("%CARGO_EXE%" run > %ROOT%\logs\rust.log 2>&1)"
+start "Rust Watchdog" cmd /k "cd /d "%ROOT%\native\safety_governance" && ("%CARGO_EXE%" run --release > "%ROOT%\logs\rust.log" 2>&1)"
 timeout /t 2 /nobreak >nul
 
 echo [2/5] Physics Engine: using in-process NumPy default ^(set PHYSICS_BACKEND=julia to use Julia^).
 if /I "%PHYSICS_BACKEND%"=="julia" if defined JULIA_EXE (
-    start "Julia Physics Engine" cmd /k "cd /d %ROOT%\services\julia_physics && ("%JULIA_EXE%" bridge.jl > %ROOT%\logs\julia.log 2>&1)"
+    start "Julia Physics Engine" cmd /k "cd /d "%ROOT%\services\julia_physics" && ("%JULIA_EXE%" --project=. bridge.jl > "%ROOT%\logs\julia.log" 2>&1)"
     timeout /t 2 /nobreak >nul
 )
 
 echo [2b] Face Recognition Sidecar (optional)...
-if defined FACE_REC_ENABLED (
-    start "Face Recognition" cmd /k "cd /d %ROOT%\services\face_recognition && (uv run uvicorn service:app --host 0.0.0.0 --port 8001 > %ROOT%\logs\face_recognition.log 2>&1)"
+if "%FACE_REC_ENABLED%"=="1" (
+    start "Face Recognition" cmd /k "cd /d "%ROOT%\services\face_recognition" && (uv run uvicorn service:app --host 127.0.0.1 --port 8001 > "%ROOT%\logs\face_recognition.log" 2>&1)"
     timeout /t 3 /nobreak >nul
-    echo     Face Recognition Sidecar started on :8001  (-^> logs\face_recognition.log)
+    echo     Face Recognition Sidecar started on 127.0.0.1:8001  (-^> logs\face_recognition.log)
 ) else (
     echo     Face Recognition disabled. Set FACE_REC_ENABLED=1 in .env to enable.
 )
@@ -255,43 +255,30 @@ if not errorlevel 1 (
 )
 
 echo [3/5] Booting Python Intelligence Core...  (own console -- also captures the in-process C++ vision module's output)
-REM -u because a redirected Python stdout block-buffers; the orchestrator's window is not
-REM redirected, but keep the flag so piping this window's output anywhere still works.
-start "Python Logic" cmd /k "cd /d %ROOT%\services\orchestrator && uv run python -u run_server.py"
+start "Python Logic" cmd /k "cd /d "%ROOT%\services\orchestrator" && uv run python -u run_server.py"
 timeout /t 2 /nobreak >nul
 
-echo [4/5] Phone vision input...
-start "Phone Bridge" cmd /k "cd /d %ROOT%\services\orchestrator && (uv run python -u bridges\phone_bridge_process.py --port 9100 > %ROOT%\logs\phone_bridge.log 2>&1)"
-echo     Phone bridge started (-^> logs\phone_bridge.log).
+if /I "%VISION_SOURCE%"=="phone_bridge" (
+    echo [4/5] Phone vision input...
+    start "Phone Bridge" cmd /k "cd /d "%ROOT%\services\orchestrator" && (uv run python -u bridges\phone_bridge_process.py --port 9100 > "%ROOT%\logs\phone_bridge.log" 2>&1)"
+    echo     Phone bridge started (-^> logs\phone_bridge.log).
 
-echo [4b] Voice commands from the phone's microphone (optional)...
-start "Phone Mic Listener" cmd /k "cd /d %ROOT%\services\orchestrator && (uv run python -u mic_listener.py > %ROOT%\logs\mic_listener.log 2>&1)"
-echo     Started (-^> logs\mic_listener.log). Needs the phone bridge above already running.
-echo     Use `python mic_listener.py --local-mic` instead to test with this machine's own
-echo     microphone when no phone is connected.
+    echo [4b] Voice commands from the phone's microphone (optional)...
+    start "Phone Mic Listener" cmd /k "cd /d "%ROOT%\services\orchestrator" && (uv run python -u mic_listener.py > "%ROOT%\logs\mic_listener.log" 2>&1)"
+    echo     Started (-^> logs\mic_listener.log). Needs the phone bridge above already running.
+) else (
+    echo [4/5] Skipping phone bridge & mic listener (VISION_SOURCE=%VISION_SOURCE%).
+)
 
-REM ---------------------------------------------------------------------------------------
-REM Live detection viewer (UX-05). Optional, off by default.
-REM
-REM Draws the detector's bounding boxes, distances and hazard colours on this screen, so
-REM "the detector found nothing" and "the detector found something and the logic above it
-REM discarded it" stop looking identical. Independent of the orchestrator: it subscribes to
-REM the same bridge PUB socket and runs its own detector, so it keeps working while the
-REM orchestrator is restarting.
-REM
-REM NOT started by default because it runs a SECOND copy of YOLO on the same frames. On the
-REM RTX 3050 the two coexist (~10 ms of GPU each), but if you are measuring the orchestrator's
-REM frame budget you want this window closed. Set SHOW_DETECTION_VIEWER=1 to launch it.
 if /I "%SHOW_DETECTION_VIEWER%"=="1" (
-    start "Detection Viewer" cmd /k "cd /d %ROOT% && uv run python -u tools\detection_viewer.py"
+    start "Detection Viewer" cmd /k "cd /d "%ROOT%" && "%ROOT%\services\orchestrator\.venv\Scripts\python.exe" -u tools\detection_viewer.py"
     echo     Detection viewer started ^(SHOW_DETECTION_VIEWER=1^). Press q to close it.
 ) else (
-    echo     Detection viewer NOT started. Set SHOW_DETECTION_VIEWER=1 to see bounding boxes,
-    echo     or run: uv run python tools\detection_viewer.py
+    echo     Detection viewer NOT started. Set SHOW_DETECTION_VIEWER=1 to see bounding boxes.
 )
 
 echo [5/5] Booting React Console Dashboard  (http://localhost:3000)...
-start "UI Console" cmd /k "cd /d %ROOT%\apps\console && npm run dev"
+start "UI Console" cmd /k "cd /d "%ROOT%\apps\console" && npm run dev"
 
 
 echo.

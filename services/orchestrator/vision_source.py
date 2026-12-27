@@ -47,14 +47,15 @@ from dataclasses import dataclass, field
 # lossy pass over an already-lossy image is where visible blocking comes from, which is why
 # VIDEO-03 raises the re-encode quality above the capture quality rather than matching it —
 # re-encoding at the same number compounds the loss instead of preserving what arrived.
-JPEG_QUALITY = int(os.environ.get("JPEG_QUALITY", "92"))
+from env_config import env_int
+JPEG_QUALITY = env_int("JPEG_QUALITY", 92)
 
 # VIDEO-02. Requested capture size for locally-attached cameras. 1280x720 was already requested
 # here (deep-scan fix) but hardcoded; a monitoring station on a 4K panel wants to ask for more,
 # and a thermally-limited laptop wants to ask for less. `set()` stays best-effort — the driver
 # clamps to its nearest supported mode.
-CAPTURE_WIDTH = int(os.environ.get("CAPTURE_WIDTH", "1280"))
-CAPTURE_HEIGHT = int(os.environ.get("CAPTURE_HEIGHT", "720"))
+CAPTURE_WIDTH = env_int("CAPTURE_WIDTH", 1280)
+CAPTURE_HEIGHT = env_int("CAPTURE_HEIGHT", 720)
 
 
 def encode_jpeg(frame, quality: int = JPEG_QUALITY):
@@ -118,8 +119,11 @@ class DeviceClock:
     route, and one that reports hazards further away than they are.
     """
 
-    def __init__(self):
+    def __init__(self, window_s: float = 120.0):
         self._min_offset_ns: int | None = None
+        self._window_ns = int(max(10.0, window_s) * 1e9)
+        self._window_start_host_ns: int | None = None
+        self._next_min_offset_ns: int | None = None
         self.samples = 0
 
     def observe(self, device_ns: int, host_ns: int | None = None) -> None:
@@ -127,8 +131,24 @@ class DeviceClock:
             return
         host = now_ns() if host_ns is None else host_ns
         offset = host - device_ns
+        # Guard against host sleep/wake jumps where monotonic clocks diverge.
+        if self._window_start_host_ns is None:
+            self._window_start_host_ns = host
+        elif abs(offset - (self._min_offset_ns or offset)) > 10_000_000_000:
+            # >10 s jump indicates sleep or restart; reset baseline immediately.
+            self._min_offset_ns = offset
+            self._next_min_offset_ns = offset
+            self._window_start_host_ns = host
+            self.samples += 1
+            return
+        elif host - self._window_start_host_ns >= self._window_ns:
+            self._min_offset_ns = self._next_min_offset_ns if self._next_min_offset_ns is not None else offset
+            self._next_min_offset_ns = offset
+            self._window_start_host_ns = host
         if self._min_offset_ns is None or offset < self._min_offset_ns:
             self._min_offset_ns = offset
+        if self._next_min_offset_ns is None or offset < self._next_min_offset_ns:
+            self._next_min_offset_ns = offset
         self.samples += 1
 
     @property
@@ -487,7 +507,7 @@ class PhoneBridgeSource(VisionSource):
 
     TOPICS = ("frame", "imu", "gps", "baro", "audio", "devstate", "header", "framemeta")
     HWM_TRAJECTORY = 1000
-    HWM_FRAMES = int(os.environ.get("PHONE_FRAME_HWM", "1"))
+    HWM_FRAMES = env_int("PHONE_FRAME_HWM", 1)
 
     # PROTOCOL.md "Framing" — little-endian, no padding, no alignment.
     PACKET_HEADER = struct.Struct("<BQI")
@@ -597,7 +617,7 @@ class PhoneBridgeSource(VisionSource):
     def stop(self) -> None:
         for sock in (self._frame_sock, self._stream_sock):
             if sock is not None:
-                sock.close()
+                sock.close(linger=0)
         self._frame_sock = self._stream_sock = None
 
     # -- framing -----------------------------------------------------------------------------
@@ -1133,10 +1153,12 @@ class PhoneBridgeSource(VisionSource):
         clock = header.get("clock") or {}
         if "camera_matches_sensors" in clock:
             self.clock_ok = bool(clock["camera_matches_sensors"])
-            if not self.clock_ok:
-                print("[VisionSource] PHONE CLOCK MISMATCH: camera timestamps are NOT in the "
-                      "sensor clock domain. Frame-to-IMU fusion is unreliable on this session; "
-                      "head-pose correction and forward prediction cannot be trusted.")
+        elif "matches_sensor_clock" in clock:
+            self.clock_ok = bool(clock["matches_sensor_clock"])
+        if self.clock_ok is False:
+            print("[VisionSource] PHONE CLOCK MISMATCH: camera timestamps are NOT in the "
+                  "sensor clock domain. Frame-to-IMU fusion is unreliable on this session; "
+                  "head-pose correction and forward prediction cannot be trusted.")
 
         self._intrinsics = self._intrinsics_from_header(header)
 
@@ -1263,8 +1285,11 @@ class PhoneBridgeSource(VisionSource):
         state = self.device_state
         if not state:
             return {}
+        battery_raw = state.get("battery_pct")
+        if battery_raw is None or not math.isfinite(float(battery_raw)) or not (0.0 <= float(battery_raw) <= 100.0):
+            return {}
         out = {
-            "battery": float(state["battery_pct"]),
+            "battery": float(battery_raw),
             "thermal": self.THERMAL_SCALE.get(int(state["thermal_status"]), 40.0),
             "thermal_status": int(state["thermal_status"]),
             "thermal_source": "phone PowerManager",
@@ -1279,10 +1304,12 @@ class PhoneBridgeSource(VisionSource):
         fix = self.last_gps
         if not fix:
             return {}
-        if not (math.isfinite(float(fix["latitude"])) and math.isfinite(float(fix["longitude"]))):
+        lat = float(fix["latitude"])
+        lon = float(fix["longitude"])
+        if not (math.isfinite(lat) and math.isfinite(lon) and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
             return {}
         out = {"timestamp_ns": fix["timestamp_ns"],
-               "latitude": float(fix["latitude"]), "longitude": float(fix["longitude"])}
+               "latitude": lat, "longitude": lon}
         for key in ("altitude_m", "accuracy_m", "bearing_deg", "speed_mps"):
             value = fix.get(key)
             if value is not None and math.isfinite(float(value)):

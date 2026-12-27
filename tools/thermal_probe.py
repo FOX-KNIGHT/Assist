@@ -63,7 +63,26 @@ def sh(args, timeout=12):
 
 class Probe:
     def __init__(self, serial: str | None):
-        self.base = ["adb"] + (["-s", serial] if serial else [])
+        self.adb = self._find_adb()
+        self.base = [self.adb] + (["-s", serial] if serial else [])
+
+    @staticmethod
+    def _find_adb() -> str:
+        import shutil
+        found = shutil.which("adb")
+        if found:
+            return found
+        candidates = [
+            os.path.join(os.environ.get("ANDROID_HOME", ""), "platform-tools", "adb"),
+            os.path.join(os.environ.get("ANDROID_SDK_ROOT", ""), "platform-tools", "adb"),
+            os.path.expanduser("~/Library/Android/sdk/platform-tools/adb"),
+            os.path.expanduser("~/Android/Sdk/platform-tools/adb"),
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk", "platform-tools", "adb.exe"),
+        ]
+        for path in candidates:
+            if path and os.path.isfile(path):
+                return path
+        return "adb"
 
     def shell(self, cmd: str) -> str:
         return sh(self.base + ["shell", cmd])
@@ -152,11 +171,9 @@ class Probe:
     def ports_bound(self) -> str:
         """'sensor+audio', 'audio', 'sensor' or 'none' — detects a capture session that died."""
         text = self.shell("cat /proc/net/tcp /proc/net/tcp6")
-        sensor = ":2328 " in text and " 0A " in text
-        audio = ":2329 " in text
-        # Cheap membership test is enough: the ports are unique in this file.
-        s = "sensor" if ":2328" in text else ""
-        a = "audio" if ":2329" in text else ""
+        listening = [line for line in text.splitlines() if " 0A " in line]
+        s = "sensor" if any(":2328 " in line for line in listening) else ""
+        a = "audio" if any(":2329 " in line for line in listening) else ""
         return "+".join(x for x in (s, a) if x) or "none"
 
 
@@ -211,7 +228,7 @@ def main() -> int:
                 else f"{'-':>{w}}"
 
         print(f"  {t/60:>5.1f}m{f(row['ap_c'],7)}{f(row['skin_c'],7)}{f(row['bat_c'],7)}"
-              f"{f(row['battery_c'],8)}{str(level or '-'):>5}"
+              f"{f(row['battery_c'],8)}{str(level if level is not None else '-'):>5}"
               f"{str(status if status is not None else '-'):>8}{f(cpu,7)}  {ports}")
         sys.stdout.flush()
 

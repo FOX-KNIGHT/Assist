@@ -73,7 +73,11 @@ export function CaregiverControls({
                 </span>
               </div>
               <div className="kv">
-                <span className="label">Battery</span>
+                <span className="label">
+                  {telemetry.batterySource
+                    ? `Battery (${telemetry.batterySource})`
+                    : 'Battery'}
+                </span>
                 <span className="kv__v">
                   {telemetry.battery === null
                     ? NO_VALUE

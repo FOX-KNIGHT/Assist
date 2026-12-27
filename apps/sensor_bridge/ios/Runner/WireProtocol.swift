@@ -229,6 +229,47 @@ public enum WireEncoders {
     return out
   }
 
+  public static func jpegStripAppSegments(_ jpeg: Data) -> Data {
+    guard jpeg.count >= 4, jpeg[jpeg.startIndex] == 0xFF, jpeg[jpeg.startIndex + 1] == 0xD8 else {
+      return jpeg
+    }
+    var out = Data(capacity: jpeg.count)
+    out.append(0xFF)
+    out.append(0xD8)
+    var idx = jpeg.startIndex + 2
+    while idx + 1 < jpeg.endIndex {
+      guard jpeg[idx] == 0xFF else {
+        out.append(contentsOf: jpeg[idx..<jpeg.endIndex])
+        break
+      }
+      let marker = jpeg[idx + 1]
+      if marker == 0xDA || marker == 0xD9 {
+        out.append(contentsOf: jpeg[idx..<jpeg.endIndex])
+        break
+      }
+      if marker == 0x00 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01 {
+        out.append(0xFF)
+        out.append(marker)
+        idx += 2
+        continue
+      }
+      guard idx + 3 < jpeg.endIndex else { break }
+      let segLen = Int(jpeg[idx + 2]) << 8 | Int(jpeg[idx + 3])
+      let nextIdx = idx + 2 + segLen
+      guard segLen >= 2 && nextIdx <= jpeg.endIndex else {
+        out.append(contentsOf: jpeg[idx..<jpeg.endIndex])
+        break
+      }
+      // Strip APP1..APP15 (EXIF/XMP/GPS/ICC) and COM segments; keep APP0 (JFIF).
+      let strip = (marker >= 0xE1 && marker <= 0xEF) || marker == 0xFE
+      if !strip {
+        out.append(contentsOf: jpeg[idx..<nextIdx])
+      }
+      idx = nextIdx
+    }
+    return out
+  }
+
   public static func readBigEndianU32(_ bytes: Data, offset: Int = 0) -> UInt32 {
     precondition(bytes.count >= offset + 4)
     let b0 = UInt32(bytes[bytes.startIndex + offset])
@@ -279,7 +320,12 @@ public final class WirelessConfig {
     }
   }
 
-  public var bindHost: String { enabled ? "0.0.0.0" : "127.0.0.1" }
+  public var bindHost: String {
+    guard enabled, let secret = sharedSecret,
+          !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return "127.0.0.1" }
+    return "0.0.0.0"
+  }
 }
 
 /// Nonce-echo SHA-256 authentication matching ConnectionAuthenticator in WirelessConfig.kt.

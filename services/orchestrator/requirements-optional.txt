@@ -28,7 +28,6 @@ huggingface_hub>=0.23.0,<1.0
 langchain==0.2.6
 langchain-community==0.2.6
 langchain-google-genai==1.0.6
-protobuf>=4.25.3,<5.0
 
 # --- OCR (Features 37, 85, 126, 133) ---
 # Also requires the Tesseract binary on PATH. Without it those features return
@@ -39,7 +38,6 @@ pytesseract==0.3.13
 # Without it: audio_ingestion_loop is skipped (HAS_PYAUDIO guard). All acoustic DSP functions
 # remain unit-testable on buffers passed in directly.
 # pyaudio==0.2.14
-SpeechRecognition==3.10.4
 
 # --- Model download utility (download_models.py only) ---
 ultralytics>=8.2.0

@@ -40,14 +40,25 @@ async def submit_guidance(req: GuidanceRequest):
         m.logger.warning(f"[GUIDANCE] rejected: {err}")
         return {"outcome": guidance.REJECTED, "reason": err, "command_id": req.command_id}
 
-    # If a movement command arrives while vision is stale (>2.0s), fail closed instead of moving blind.
+    # Fail closed on movement commands if NO camera frame has arrived yet OR perception is stale (>2.0s).
+    last_frame_mono_ts = getattr(mgr, "last_frame_mono_ts", None)
+    now_mono = time.monotonic()
     last_age_s = getattr(mgr, "last_frame_age_s", None)
-    if cmd.type not in (guidance.STOP, guidance.CANCEL) and isinstance(last_age_s, (int, float)) and last_age_s > 2.0:
+    no_frame_yet = last_frame_mono_ts is None
+    stale_reason = None
+    if cmd.type not in (guidance.STOP, guidance.CANCEL):
+        if no_frame_yet:
+            stale_reason = "no camera frame received yet; refusing movement instruction"
+        elif isinstance(last_frame_mono_ts, (int, float)) and (now_mono - last_frame_mono_ts) > 2.0:
+            stale_reason = f"perception frame stale ({now_mono - last_frame_mono_ts:.1f}s); refusing movement instruction"
+        elif isinstance(last_age_s, (int, float)) and last_age_s > 2.0:
+            stale_reason = f"perception frame stale ({last_age_s:.1f}s); refusing movement instruction"
+    if stale_reason:
         result = {
             "outcome": guidance.SAFETY_OVERRIDE,
             "speak": "Stop.",
             "command_id": cmd.command_id,
-            "reason": f"perception frame stale ({last_age_s:.1f}s); refusing movement instruction",
+            "reason": stale_reason,
         }
         mgr.tts_mixer.generate_speech("Stop.", urgency=5, kind=speech_arbiter.CRITICAL)
         await mgr.broadcast_telemetry(json.dumps({"type": "guidance_status", "data": {**result, "session_id": live_session}}))

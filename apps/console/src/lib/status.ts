@@ -40,6 +40,8 @@ export interface SpineInput {
   now: number;
 }
 
+export const STALE_AFTER_MS = 8000;
+
 export function deriveSpine({
   link,
   telemetry,
@@ -67,15 +69,6 @@ export function deriveSpine({
     };
   }
 
-  if (telemetry.activeThreat) {
-    return {
-      tone: 'hazard',
-      icon: 'alert-triangle',
-      heading: 'Hazard — collision imminent',
-      sub: 'Physics reported a critical time-to-collision on the most recent frame.',
-    };
-  }
-
   if (link === 'retrying') {
     return {
       tone: 'caution',
@@ -91,6 +84,24 @@ export function deriveSpine({
       icon: 'history',
       heading: 'Awaiting telemetry',
       sub: 'Connected to the orchestrator. No telemetry frame has arrived yet.',
+    };
+  }
+
+  if (now - telemetry.updatedAt > STALE_AFTER_MS) {
+    return {
+      tone: 'caution',
+      icon: 'history',
+      heading: 'Telemetry stale',
+      sub: `No telemetry frame received for ${fmtAgo(telemetry.updatedAt, now)}. Displayed vitals are frozen.`,
+    };
+  }
+
+  if (telemetry.activeThreat) {
+    return {
+      tone: 'hazard',
+      icon: 'alert-triangle',
+      heading: 'Hazard — collision imminent',
+      sub: 'Physics reported a critical time-to-collision on the most recent frame.',
     };
   }
 

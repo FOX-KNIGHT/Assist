@@ -161,19 +161,28 @@ class _RootState extends State<_Root> {
   }
 
   Future<void> _restore() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      _host = prefs.getString('host');
-      _key = prefs.getString('key');
-      _loaded = true;
-    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        _host = prefs.getString('host');
+        _key = prefs.getString('key');
+        _loaded = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loaded = true);
+    }
   }
 
   Future<void> _save(String host, String key) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('host', host);
-    await prefs.setString('key', key);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('host', host);
+      await prefs.setString('key', key);
+    } catch (_) {
+      // Storage unavailable (e.g. private browsing); still continue in-memory.
+    }
     if (!mounted) return;
     setState(() {
       _host = host;
@@ -182,8 +191,12 @@ class _RootState extends State<_Root> {
   }
 
   Future<void> _forget() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('key');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('key');
+    } catch (_) {
+      // Ignore storage error during sign-out.
+    }
     if (!mounted) return;
     setState(() => _key = null);
   }
@@ -356,6 +369,20 @@ class _SetupScreenState extends State<SetupScreen> {
       HapticFeedback.heavyImpact();
       setState(() => _error = 'Both the engine address and the key are required.');
       return;
+    }
+    final isCleartext = !h.toLowerCase().startsWith('https://') &&
+        !h.toLowerCase().startsWith('wss://');
+    if (isCleartext) {
+      try {
+        if (!isLocalOrLanHost(h)) {
+          setState(() => _error =
+              'Warning: non-LAN address uses unencrypted http/ws. Prefer https:// or a VPN.');
+        }
+      } catch (_) {
+        HapticFeedback.heavyImpact();
+        setState(() => _error = 'Engine address is not a valid host:port or URL.');
+        return;
+      }
     }
     widget.onSubmit(h, k);
   }
@@ -601,11 +628,10 @@ class GuidanceBar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: Text(
                   l.wasOverridden
-                      // Say WHY. The operator disagreed with the device and lost, and needs to
-                      // understand it was on the basis of something the device can see and they
-                      // cannot.
                       ? 'SAFETY OVERRIDE — ${l.reason ?? 'refused by on-device perception'}'
-                      : outcomeLabel(l.outcome).toUpperCase(),
+                      : (l.reason != null && l.reason!.isNotEmpty && l.outcome != GuidanceOutcome.accepted
+                          ? '${outcomeLabel(l.outcome).toUpperCase()} — ${l.reason}'
+                          : outcomeLabel(l.outcome).toUpperCase()),
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 11,
@@ -707,23 +733,45 @@ class GuidanceBar extends StatelessWidget {
                       ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 3),
-                    child: GestureDetector(
-                      onTap: sendingStop ? null : () => onSend(GuidanceType.stop),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 9),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFD3452F).withValues(alpha: 0.92),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Text(
-                          GuidanceType.stop.label.toUpperCase(),
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            letterSpacing: 0.5,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white
-                                .withValues(alpha: sendingStop ? 0.5 : 0.98),
+                    child: Semantics(
+                      button: true,
+                      label: 'Emergency stop',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => onSend(GuidanceType.stop),
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 48, minWidth: 68),
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 9),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD3452F).withValues(alpha: 0.92),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (sendingStop) ...[
+                                const SizedBox(
+                                  width: 11,
+                                  height: 11,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.8,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Text(
+                                GuidanceType.stop.label.toUpperCase(),
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  letterSpacing: 0.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -899,7 +947,9 @@ class _MapScreenState extends State<MapScreen> {
   bool _follow = true;
   late bool _offlineMap = !_supportsVectorMap;
   bool _placed = false;
+  bool _signedOutForReject = false;
   Timer? _tick;
+  final _clock = ValueNotifier<int>(0);
 
   /// How much of the screen the sheet currently covers. A ValueNotifier rather than setState:
   /// the sheet reports continuously while dragging, and rebuilding the whole screen — the GL map
@@ -918,7 +968,13 @@ class _MapScreenState extends State<MapScreen> {
     _guide = GuidanceClient(host: widget.host, key: widget.apiKey);
 
     _subs.add(_client.state.listen((s) {
-      if (mounted) setState(() => _link = s);
+      if (!mounted) return;
+      if (s == LinkState.rejected && !_signedOutForReject) {
+        _signedOutForReject = true;
+        widget.onSignOut();
+        return;
+      }
+      setState(() => _link = s);
     }));
     _subs.add(_client.vitals.listen((v) {
       if (!mounted) return;
@@ -936,7 +992,12 @@ class _MapScreenState extends State<MapScreen> {
       if (!mounted) return;
       // An emergency is the one event in this app that should reach someone not looking at it.
       HapticFeedback.heavyImpact();
-      setState(() => _alerts.add(a));
+      setState(() {
+        _alerts.add(a);
+        if (_alerts.length > 50) {
+          _alerts.removeRange(0, _alerts.length - 50);
+        }
+      });
     }));
     _subs.add(_client.fixes.listen((fix) {
       if (!mounted) return;
@@ -945,12 +1006,8 @@ class _MapScreenState extends State<MapScreen> {
       if (map != null && !_aerial && !_offlineMap) {
         if (!_placed) {
           _placed = true;
-          // First fix: drop into the 3D view. Zoom is set explicitly rather than kept, because
-          // the initial camera is a zoomed-out world view where buildings do not render.
           map.moveCamera(center: target, zoom: _zoom3d, pitch: _pitch3d);
         } else if (_follow) {
-          // Follow pans only. Zoom, pitch and bearing are the operator's to set — snapping them
-          // back on every heartbeat would fight anyone trying to look at the scene.
           map.moveCamera(center: target);
         }
       }
@@ -959,20 +1016,21 @@ class _MapScreenState extends State<MapScreen> {
 
     _client.connect();
 
-    // The age ticks on its own clock. That is the point: it keeps climbing when the engine goes
-    // quiet, which is exactly when a caregiver needs to see it climbing.
+    // Tick via ValueNotifier so age/staleness labels refresh without rebuilding the GL map tree.
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
+      if (mounted) _clock.value++;
     });
   }
 
   @override
   void dispose() {
     _tick?.cancel();
+    _clock.dispose();
     for (final s in _subs) {
       s.cancel();
     }
     _sheetExtent.dispose();
+    _guide.close();
     _client.dispose();
     super.dispose();
   }
@@ -1049,7 +1107,7 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _sendGuidance(GuidanceType type) async {
     final isStop = type == GuidanceType.stop;
     if (isStop) {
-      if (_sendingStop) return;
+      // Never block an emergency STOP retry behind a slow previous HTTP request.
       setState(() => _sendingStop = true);
     } else {
       if (!_steeringUnlocked || _sendingSteering) return;
@@ -1058,8 +1116,11 @@ class _MapScreenState extends State<MapScreen> {
     HapticFeedback.selectionClick();
     final res = await _guide.send(type, sessionId: _scene?.sessionId);
     if (!mounted) return;
-    // A refusal is the system working, and it must be felt as well as shown — an operator
-    // watching a hazard develop is not necessarily reading the panel.
+    if (res.unauthorized && !_signedOutForReject) {
+      _signedOutForReject = true;
+      await widget.onSignOut();
+      return;
+    }
     if (res.wasOverridden) HapticFeedback.heavyImpact();
     setState(() {
       if (isStop) {
@@ -1071,13 +1132,32 @@ class _MapScreenState extends State<MapScreen> {
     });
   }
 
+  Future<void> _confirmSignOut() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _elevated,
+        title: const Text('Disconnect from engine?'),
+        content: const Text('You will need to re-enter the dashboard key to reconnect.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await widget.onSignOut();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_link == LinkState.rejected) {
-      // A rejected key cannot be retried into working; send the caregiver back to setup.
-      WidgetsBinding.instance.addPostFrameCallback((_) => widget.onSignOut());
-    }
-
     final size = MediaQuery.sizeOf(context);
     final wide = size.width >= 800;
     final fix = _client.latest;
@@ -1141,17 +1221,28 @@ class _MapScreenState extends State<MapScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: _StatusBar(
-                      link: _link,
-                      quiet: _client.isQuiet,
-                      noPosition: _client.connectedWithoutPosition,
-                      onSignOut: widget.onSignOut,
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _clock,
+                      builder: (_, __, ___) => _StatusBar(
+                        link: _link,
+                        quiet: _client.isQuiet,
+                        noPosition: _client.connectedWithoutPosition,
+                        onSignOut: _confirmSignOut,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   _ViewToggle(
                     aerial: _aerial,
-                    onChanged: (v) => setState(() => _aerial = v),
+                    onChanged: (v) => setState(() {
+                      if (_aerial != v) {
+                        _aerial = v;
+                        if (v) {
+                          _map = null;
+                          _placed = false;
+                        }
+                      }
+                    }),
                   ),
                 ],
               ),
@@ -1203,7 +1294,8 @@ class _MapScreenState extends State<MapScreen> {
                       onTap: () {
                         setState(() {
                           _offlineMap = !_offlineMap;
-                          if (_offlineMap) _map = null;
+                          _map = null;
+                          _placed = false;
                         });
                       },
                     ),
@@ -1241,13 +1333,17 @@ class _MapScreenState extends State<MapScreen> {
                 width: _panelWidth,
                 child: _Glass(
                   radius: _rSheet,
-                  child: _Panel(
-                    fix: fix,
-                    age: _fmtAge(),
-                    ageColour: _ageColour,
-                    vitals: _vitals,
-                    gyroDelivered: _client.fieldAge('gyro'),
-                    scrollController: null,
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _clock,
+                    builder: (_, __, ___) => _Panel(
+                      fix: fix,
+                      age: _fmtAge(),
+                      ageColour: _ageColour,
+                      vitals: _vitals,
+                      batteryFresh: !_client.fieldIsStale('battery'),
+                      gyroDelivered: _client.fieldAge('gyro'),
+                      scrollController: null,
+                    ),
                   ),
                 ),
               )
@@ -1266,14 +1362,18 @@ class _MapScreenState extends State<MapScreen> {
                   snapSizes: const [_sheetMin, _sheetMid, _sheetMax],
                   builder: (context, controller) => _Glass(
                     borderRadius: const BorderRadius.vertical(top: Radius.circular(_rSheet)),
-                    child: _Panel(
-                      fix: fix,
-                      age: _fmtAge(),
-                      ageColour: _ageColour,
-                      vitals: _vitals,
-                      gyroDelivered: _client.fieldAge('gyro'),
-                      scrollController: controller,
-                      grabber: true,
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _clock,
+                      builder: (_, __, ___) => _Panel(
+                        fix: fix,
+                        age: _fmtAge(),
+                        ageColour: _ageColour,
+                        vitals: _vitals,
+                        batteryFresh: !_client.fieldIsStale('battery'),
+                        gyroDelivered: _client.fieldAge('gyro'),
+                        scrollController: controller,
+                        grabber: true,
+                      ),
                     ),
                   ),
                 ),
@@ -1642,10 +1742,19 @@ class OfflineMapPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0;
 
-    // 25 m / 50 m / 100 m concentric rings around the current position (2 px per metre)
-    const pxPerM = 2.0;
+    // Responsive scale so 100 m ring always fits inside the visible viewport.
+    final pxPerM = (math.min(size.width, size.height) * 0.42 / 100.0).clamp(0.8, 3.0);
     for (final rM in const [25.0, 50.0, 100.0]) {
-      canvas.drawCircle(center, rM * pxPerM, gridPaint);
+      final radius = rM * pxPerM;
+      canvas.drawCircle(center, radius, gridPaint);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '${rM.toStringAsFixed(0)}m',
+          style: TextStyle(fontSize: 9, color: Colors.white.withValues(alpha: 0.35)),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(center.dx + 4, center.dy - radius - 12));
     }
     canvas.drawLine(Offset(center.dx, 0), Offset(center.dx, size.height), gridPaint);
     canvas.drawLine(Offset(0, center.dy), Offset(size.width, center.dy), gridPaint);
@@ -1702,10 +1811,17 @@ class OfflineMapPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant OfflineMapPainter oldDelegate) =>
-      oldDelegate.fix != fix ||
-      oldDelegate.trail.length != trail.length ||
-      oldDelegate.stale != stale;
+  bool shouldRepaint(covariant OfflineMapPainter oldDelegate) {
+    if (oldDelegate.fix != fix ||
+        oldDelegate.stale != stale ||
+        oldDelegate.trail.length != trail.length) {
+      return true;
+    }
+    for (var i = 0; i < trail.length; i++) {
+      if (!trail[i].samePlaceAs(oldDelegate.trail[i])) return true;
+    }
+    return false;
+  }
 }
 
 class _Panel extends StatelessWidget {
@@ -1715,9 +1831,12 @@ class _Panel extends StatelessWidget {
     required this.ageColour,
     required this.vitals,
     required this.scrollController,
+    this.batteryFresh = false,
     this.gyroDelivered,
     this.grabber = false,
   });
+
+  final bool batteryFresh;
 
   /// ADMIN-07. How long since a `gyro` block actually ARRIVED, as opposed to the sensor-lane
   /// freshness the engine reports inside it. Two different questions: the engine can truthfully
@@ -1809,7 +1928,7 @@ class _Panel extends StatelessWidget {
           // flat is worse than no number at all, so an unattributed reading renders as "—".
           _Row(
             'Battery',
-            (vitals['battery'] is num && vitals['battery_source'] == 'phone')
+            (vitals['battery'] is num && vitals['battery_source'] == 'phone' && batteryFresh)
                 ? '${(vitals['battery'] as num).toStringAsFixed(0)}%'
                 : '—',
           ),

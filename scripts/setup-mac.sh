@@ -5,7 +5,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-export PATH="/opt/homebrew/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.flutter-sdk/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.flutter-sdk/bin:$PATH"
 
 echo "============================================================"
 echo "  BLIND ASSISTANT -- macOS dependency & build setup"
@@ -22,12 +22,18 @@ check_cmd() {
     fi
 }
 
-echo "[1/7] Checking toolchains..."
+echo "[1/8] Checking toolchains..."
 check_cmd cmake   "cmake"   "brew install cmake"
 check_cmd uv      "uv"      "brew install uv"
 check_cmd cargo   "cargo"   "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
 check_cmd npm     "npm"     "brew install node"
 check_cmd swiftc  "swiftc"  "xcode-select --install"
+
+if command -v brew >/dev/null 2>&1 && brew list opencv >/dev/null 2>&1; then
+    printf "  [ ok ] %-12s %s\n" "opencv" "$(brew --prefix opencv)"
+else
+    echo "  [WARN] Homebrew opencv not detected (brew install opencv for C++ blind_vision)."
+fi
 
 if command -v julia >/dev/null 2>&1; then
     printf "  [ ok ] %-12s %s\n" "julia" "$(command -v julia)"
@@ -46,23 +52,36 @@ if [ "$MISSING" -ne 0 ]; then
     exit 1
 fi
 
-echo "[2/7] Checking .env..."
+echo "[2/8] Checking .env..."
 if [ ! -f "$ROOT/.env" ] && [ -f "$ROOT/.env.example" ]; then
-    cp "$ROOT/.env.example" "$ROOT/.env"
+    tr -d '\r' < "$ROOT/.env.example" > "$ROOT/.env"
     echo "  [ ok ] Created .env from .env.example (edit IPC_SECRET & DASHBOARD_API_KEY)"
 elif [ -f "$ROOT/.env" ]; then
     echo "  [ ok ] .env exists (left untouched)"
 fi
 
-echo "[3/7] Verifying shared contracts..."
-if [ -x "$ROOT/services/orchestrator/.venv/bin/python" ]; then
-    "$ROOT/services/orchestrator/.venv/bin/python" "$ROOT/packages/contracts/generate_contracts.py" --check
-else
-    python3 "$ROOT/packages/contracts/generate_contracts.py" --check
+echo "[3/8] Setting up Python orchestrator .venv (uv)..."
+(
+    cd "$ROOT/services/orchestrator"
+    if [ ! -x ".venv/bin/python" ]; then
+        rm -rf .venv
+        uv venv --python 3.11
+    fi
+    VIRTUAL_ENV="$PWD/.venv" uv pip install -r requirements.txt
+    VIRTUAL_ENV="$PWD/.venv" uv pip install pybind11
+)
+
+echo "[4/8] Verifying shared contracts & models..."
+"$ROOT/services/orchestrator/.venv/bin/python" "$ROOT/packages/contracts/generate_contracts.py" --check
+if [ ! -f "$ROOT/models/yolo11s.onnx" ] || [ ! -f "$ROOT/models/depth_anything_v2_small.onnx" ]; then
+    echo "  [WARN] Core ONNX models missing under models/. Run:"
+    echo "         services/orchestrator/.venv/bin/python scripts/download_minimal.py"
 fi
 
-echo "[4/7] Building C++ vision core & Python extension..."
-cmake -S "$ROOT/native/vision_core" -B "$ROOT/native/vision_core/build"
+echo "[5/8] Building C++ vision core & Python extension..."
+PY_BIN="$ROOT/services/orchestrator/.venv/bin/python"
+cmake -S "$ROOT/native/vision_core" -B "$ROOT/native/vision_core/build" \
+    -DPython3_EXECUTABLE="$PY_BIN" -DREQUIRE_PYBIND11=ON
 cmake --build "$ROOT/native/vision_core/build" -j
 "$ROOT/native/vision_core/build/BlindAssistant_Headless" --verify
 if compgen -G "$ROOT/native/vision_core/build/blind_vision*.so" >/dev/null; then
@@ -70,10 +89,10 @@ if compgen -G "$ROOT/native/vision_core/build/blind_vision*.so" >/dev/null; then
     echo "  [ ok ] Installed blind_vision*.so into services/orchestrator/"
 fi
 
-echo "[5/7] Building Rust safety governance (release)..."
+echo "[6/8] Building Rust safety governance (release)..."
 (cd "$ROOT/native/safety_governance" && cargo build --release)
 
-echo "[6/7] Installing React console dependencies..."
+echo "[7/8] Installing React console dependencies..."
 if [ -f "$ROOT/apps/console/package-lock.json" ]; then
     (cd "$ROOT/apps/console" && npm ci)
 else
@@ -81,11 +100,11 @@ else
 fi
 
 if command -v flutter >/dev/null 2>&1; then
-    echo "[7/7] Fetching Flutter packages for Caregiver & Sensor Bridge..."
+    echo "[8/8] Fetching Flutter packages for Caregiver & Sensor Bridge..."
     (cd "$ROOT/apps/caregiver" && flutter pub get)
     (cd "$ROOT/apps/sensor_bridge" && flutter pub get)
 else
-    echo "[7/7] Skipping Flutter apps (flutter not on PATH)."
+    echo "[8/8] Skipping Flutter apps (flutter not on PATH)."
 fi
 
 echo ""

@@ -46,8 +46,10 @@ if sys.platform == "win32":
 def main() -> None:
     import uvicorn
 
-    host = os.environ.get("ORCHESTRATOR_HOST", "0.0.0.0")
+    host = os.environ.get("ORCHESTRATOR_HOST") or os.environ.get("HOST") or "127.0.0.1"
     port = int(os.environ.get("ORCHESTRATOR_PORT", "8000"))
+    if host == "0.0.0.0":
+        print("[BOOT] WARNING: ORCHESTRATOR_HOST=0.0.0.0 exposes unencrypted HTTP/WS on all LAN interfaces. Use TLS or a VPN for remote access.", flush=True)
 
     # Import the app here rather than passing the "main:app" string: the string form makes uvicorn
     # import it later, and keeping the import on this side means any import-time failure surfaces

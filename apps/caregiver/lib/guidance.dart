@@ -14,8 +14,47 @@
 library;
 
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
+
+/// Normalize a user-entered engine address into an `http(s)://` or `ws(s)://` [Uri].
+/// Handles bare `host:port`, `http://`, `https://`, `ws://`, `wss://`, and trailing slashes.
+Uri normalizeEngineUri(
+  String rawHost, {
+  required String path,
+  bool ws = false,
+  Map<String, String>? queryParameters,
+}) {
+  var h = rawHost.trim();
+  final lower = h.toLowerCase();
+  final secure = lower.startsWith('https://') || lower.startsWith('wss://');
+  h = h.replaceFirst(RegExp(r'^(https?|wss?)://', caseSensitive: false), '');
+  while (h.endsWith('/')) {
+    h = h.substring(0, h.length - 1);
+  }
+  final scheme = ws ? (secure ? 'wss' : 'ws') : (secure ? 'https' : 'http');
+  final base = Uri.parse('$scheme://$h');
+  final normalizedPath = path.startsWith('/') ? path : '/$path';
+  return base.replace(
+    path: normalizedPath,
+    queryParameters: queryParameters == null || queryParameters.isEmpty ? null : queryParameters,
+  );
+}
+
+/// True when [rawHost] resolves to a loopback or RFC1918/link-local LAN address.
+bool isLocalOrLanHost(String rawHost) {
+  final uri = normalizeEngineUri(rawHost, path: '/');
+  final host = uri.host.toLowerCase();
+  if (host == 'localhost' || host == '127.0.0.1' || host == '::1' || host == '10.0.2.2' || host.endsWith('.local')) {
+    return true;
+  }
+  final m = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$').firstMatch(host);
+  if (m == null) return false;
+  final a = int.parse(m.group(1)!);
+  final b = int.parse(m.group(2)!);
+  return a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31) || (a == 169 && b == 254);
+}
 
 /// The command vocabulary. Mirrors `guidance.py`; there is deliberately no free-text option —
 /// arbitrary operator text reaching a speech engine pointed at a blind pedestrian is a remote code
@@ -76,6 +115,7 @@ class GuidanceResult {
     this.reason,
     this.blockedBy,
     this.at,
+    this.unauthorized = false,
   });
 
   final GuidanceOutcome outcome;
@@ -83,6 +123,7 @@ class GuidanceResult {
   final String? reason;
   final Map<String, dynamic>? blockedBy;
   final DateTime? at;
+  final bool unauthorized;
 
   /// True when local perception refused the instruction. The UI colours this distinctly: it is
   /// the system doing its job, not a fault.
@@ -106,28 +147,36 @@ class GuidanceClient {
   GuidanceClient({
     required this.host,
     required this.key,
+    http.Client? client,
     Future<http.Response> Function(Uri, Map<String, String>, String)? send,
-  }) : _send = send ?? _defaultSend;
+  })  : _client = send == null ? (client ?? http.Client()) : null,
+        _send = send;
 
   final String host;
   final String key;
-  final Future<http.Response> Function(Uri, Map<String, String>, String) _send;
+  final http.Client? _client;
+  final Future<http.Response> Function(Uri, Map<String, String>, String)? _send;
+  final math.Random _rng = math.Random.secure();
 
-  int _seq = 0;
+  void close() => _client?.close();
 
-  static Future<http.Response> _defaultSend(
-          Uri url, Map<String, String> headers, String body) =>
-      http.post(url, headers: headers, body: body).timeout(const Duration(seconds: 4));
-
-  Uri get _uri {
-    final h = host.trim().replaceAll(RegExp(r'^https?://'), '');
-    final secure = host.startsWith('https://');
-    return Uri.parse('${secure ? 'https' : 'http'}://$h/api/guidance');
+  Future<http.Response> _post(Uri url, Map<String, String> headers, String body) {
+    final injected = _send;
+    if (injected != null) return injected(url, headers, body);
+    return _client!.post(url, headers: headers, body: body).timeout(const Duration(seconds: 4));
   }
 
-  /// A stable id per command, so a retry on a flaky link cannot make the user hear the same
-  /// instruction twice — the engine deduplicates on it.
-  String nextCommandId() => 'op-${DateTime.now().millisecondsSinceEpoch}-${_seq++}';
+  Uri get _uri => normalizeEngineUri(host, path: '/api/guidance');
+
+  /// UUID v4 command id so retries across app restarts or flaky links never collide.
+  String nextCommandId() {
+    final bytes = List<int>.generate(16, (_) => _rng.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    String hex(int b) => b.toRadixString(16).padLeft(2, '0');
+    final h = bytes.map(hex).join();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20, 32)}';
+  }
 
   Future<GuidanceResult> send(
     GuidanceType type, {
@@ -147,10 +196,18 @@ class GuidanceClient {
       if (operator != null) 'operator': operator,
     });
     try {
-      final r = await _send(_uri, {
+      final r = await _post(_uri, {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $key',
       }, body);
+      if (r.statusCode == 401 || r.statusCode == 403) {
+        return GuidanceResult(
+          outcome: GuidanceOutcome.error,
+          commandId: id,
+          reason: 'Dashboard key rejected (HTTP ${r.statusCode})',
+          unauthorized: true,
+        );
+      }
       if (r.statusCode != 200) {
         return GuidanceResult(
             outcome: GuidanceOutcome.error,

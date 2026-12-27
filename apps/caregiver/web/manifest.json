@@ -1,12 +1,12 @@
 {
-    "name": "guardian_admin",
-    "short_name": "guardian_admin",
+    "name": "Blind Assistant Admin",
+    "short_name": "Blind Admin",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#000000",
+    "theme_color": "#0A84FF",
+    "description": "Live caregiver telemetry, aerial surroundings, and safety-arbitrated guidance.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

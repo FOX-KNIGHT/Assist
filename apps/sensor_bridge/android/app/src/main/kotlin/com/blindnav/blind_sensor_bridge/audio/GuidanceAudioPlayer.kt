@@ -40,17 +40,22 @@ import java.util.concurrent.TimeUnit
  */
 class GuidanceAudioPlayer(private val context: Context) {
 
+    private val playerLock = Any()
     @Volatile private var running = true
     @Volatile private var currentPlayer: MediaPlayer? = null
     @Volatile private var activeLatch: CountDownLatch? = null
+    @Volatile private var activeSocket: Socket? = null
     @Volatile private var readerThread: Thread? = null
     @Volatile private var playerThread: Thread? = null
     private val clipQueue = LinkedBlockingQueue<Pair<Int, ByteArray>>()
 
     /** Called from [AudioPlaybackServer]'s accept loop with a freshly-accepted socket. */
     fun handleClient(socket: Socket) {
+        running = true
         clipQueue.clear()
         stopCurrentPlayback()
+        try { activeSocket?.close() } catch (_: Exception) {}
+        activeSocket = socket
         readerThread?.interrupt()
         playerThread?.interrupt()
 
@@ -64,6 +69,8 @@ class GuidanceAudioPlayer(private val context: Context) {
     fun stop() {
         running = false
         clipQueue.clear()
+        try { activeSocket?.close() } catch (_: Exception) {}
+        activeSocket = null
         readerThread?.interrupt()
         playerThread?.interrupt()
         stopCurrentPlayback()
@@ -77,7 +84,11 @@ class GuidanceAudioPlayer(private val context: Context) {
                     val formatByte = input.readUnsignedByte()
                     val length = input.readInt()
                     if (formatByte == FORMAT_CANCEL) {
-                        if (length in 1..MAX_CLIP_BYTES) {
+                        if (length < 0 || length > MAX_CLIP_BYTES) {
+                            Log.w(TAG, "rejecting CANCEL with implausible length $length bytes")
+                            return
+                        }
+                        if (length > 0) {
                             val skipBuf = ByteArray(length)
                             input.readFully(skipBuf)
                         }
@@ -146,8 +157,10 @@ class GuidanceAudioPlayer(private val context: Context) {
     private fun playFileAndWait(file: File) {
         val latch = CountDownLatch(1)
         val player = MediaPlayer()
-        currentPlayer = player
-        activeLatch = latch
+        synchronized(playerLock) {
+            currentPlayer = player
+            activeLatch = latch
+        }
         try {
             player.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -162,37 +175,39 @@ class GuidanceAudioPlayer(private val context: Context) {
                 latch.countDown()
                 true
             }
-            player.prepare() // Local file, already fully written — synchronous prepare is fine.
+            player.prepare()
             player.start()
-            // Hard ceiling so a stuck MediaPlayer (never firing completion or error) cannot wedge
-            // this reader thread forever and silently stop all further guidance.
             latch.await(MAX_CLIP_PLAY_MS, TimeUnit.MILLISECONDS)
         } catch (e: Exception) {
             Log.e(TAG, "could not play ${file.name}", e)
         } finally {
-            try {
-                player.release()
-            } catch (_: Exception) {
+            synchronized(playerLock) {
+                try {
+                    player.release()
+                } catch (_: Exception) {
+                }
+                if (currentPlayer === player) currentPlayer = null
+                if (activeLatch === latch) activeLatch = null
             }
-            if (currentPlayer === player) currentPlayer = null
-            if (activeLatch === latch) activeLatch = null
         }
     }
 
     private fun stopCurrentPlayback() {
-        activeLatch?.countDown()
-        currentPlayer?.let { p ->
-            try {
-                if (p.isPlaying) p.stop()
-            } catch (_: Exception) {
+        synchronized(playerLock) {
+            activeLatch?.countDown()
+            currentPlayer?.let { p ->
+                try {
+                    if (p.isPlaying) p.stop()
+                } catch (_: Exception) {
+                }
+                try {
+                    p.release()
+                } catch (_: Exception) {
+                }
             }
-            try {
-                p.release()
-            } catch (_: Exception) {
-            }
+            currentPlayer = null
+            activeLatch = null
         }
-        currentPlayer = null
-        activeLatch = null
     }
 
     companion object {

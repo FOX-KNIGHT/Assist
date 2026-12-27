@@ -121,7 +121,28 @@ class BridgeStatus {
     return v is num ? v.toDouble() : null;
   }
 
-  bool _subsystemLive(String key) => _m(key).isNotEmpty;
+  bool _subsystemLive(String key) {
+    final m = _m(key);
+    if (m.isEmpty || m['error'] != null) return false;
+    return switch (key) {
+      'camera' => (m['alive'] == true) || ((m['frames'] is num) && (m['frames'] as num) > 0),
+      'imu' => (m['samples'] is num) && (m['samples'] as num) > 0,
+      'gps' => (m['fixes'] is num) && (m['fixes'] as num) > 0,
+      'audio' => (m['packets'] is num) && (m['packets'] as num) > 0,
+      _ => true,
+    };
+  }
+
+  static String _prettyPerm(String raw) {
+    const map = {
+      'android.permission.CAMERA': 'camera',
+      'android.permission.RECORD_AUDIO': 'microphone',
+      'android.permission.ACCESS_FINE_LOCATION': 'location',
+      'android.permission.ACCESS_COARSE_LOCATION': 'location (coarse)',
+      'android.permission.POST_NOTIFICATIONS': 'notifications',
+    };
+    return map[raw] ?? raw;
+  }
 
   SystemState get state {
     if (error != null) return SystemState.error;
@@ -150,7 +171,9 @@ class BridgeStatus {
         SystemState.degraded when !clientConnected =>
           'Capturing. The laptop has not connected yet.',
         SystemState.degraded => 'Capturing, but packets are being dropped.',
-        SystemState.active => 'Streaming to the laptop. Guidance audio is live.',
+        SystemState.active => audioServing
+            ? 'Streaming to the laptop. Guidance audio is live.'
+            : 'Streaming to the laptop. Guidance audio port is offline.',
       };
 
   Color get colour => switch (state) {
@@ -168,9 +191,10 @@ class BridgeStatus {
   List<Check> get checks {
     if (!running) {
       final permsOk = missingPermissions.isEmpty;
+      final prettyMissing = missingPermissions.map(_prettyPerm).toSet().join(', ');
       return [
         Check('Permissions', permsOk ? Readiness.ready : Readiness.failed,
-            detail: permsOk ? null : missingPermissions.join(', ')),
+            detail: permsOk ? null : prettyMissing),
         // Guidance audio does NOT depend on capture (AUDIO-12), so it is honestly reportable
         // even while idle — and it is the one subsystem that can be live here.
         Check('Guidance audio', audioServing ? Readiness.ready : Readiness.pending,
@@ -188,7 +212,13 @@ class BridgeStatus {
       Check('Guidance audio', audioServing ? Readiness.ready : Readiness.failed,
           detail: audioServing ? null : 'port not bound'),
       Check('Session', headerSent ? Readiness.ready : Readiness.connecting,
-          detail: headerSent && !intrinsicsReal ? 'derived intrinsics' : null),
+          detail: !headerSent
+              ? null
+              : !_b('intrinsicsAvailable')
+                  ? 'no intrinsics'
+                  : !intrinsicsReal
+                      ? 'derived intrinsics'
+                      : null),
       Check('Laptop link', clientConnected ? Readiness.ready : Readiness.connecting,
           detail: clientConnected ? null : 'no client on :${raw['port'] ?? 9000}'),
     ];

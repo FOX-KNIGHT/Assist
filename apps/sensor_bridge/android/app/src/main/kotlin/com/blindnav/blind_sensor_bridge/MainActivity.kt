@@ -11,6 +11,7 @@ import androidx.core.content.FileProvider
 import com.blindnav.blind_sensor_bridge.capture.CaptureConfig
 import com.blindnav.blind_sensor_bridge.capture.CaptureController
 import com.blindnav.blind_sensor_bridge.capture.CaptureService
+import com.blindnav.blind_sensor_bridge.net.WirelessConfig
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -118,6 +119,45 @@ class MainActivity : FlutterActivity() {
                 result.success(true)
             }
 
+            "configureWireless" -> {
+                val args = call.arguments as? Map<*, *>
+                val enabled = args?.get("enabled") as? Boolean ?: false
+                val secret = (args?.get("sharedSecret") as? String)?.trim().orEmpty()
+                if (enabled && secret.isEmpty()) {
+                    result.error(
+                        "invalid_secret",
+                        "Wireless mode requires a non-empty shared secret (fail closed).",
+                        null,
+                    )
+                    return
+                }
+                if (enabled) {
+                    WirelessConfig.configure(true, secret)
+                } else {
+                    WirelessConfig.configure(false, null)
+                }
+                CaptureController.stopGuidanceAudio()
+                CaptureController.startGuidanceAudio(applicationContext)
+                result.success(true)
+            }
+
+            "getWirelessStatus" -> {
+                result.success(
+                    mapOf(
+                        "enabled" to WirelessConfig.enabled,
+                        "hasSecret" to !WirelessConfig.sharedSecret.isNullOrBlank(),
+                        "bindHost" to WirelessConfig.bindAddress().hostAddress,
+                    )
+                )
+            }
+
+            "clearWireless" -> {
+                WirelessConfig.configure(false, null)
+                CaptureController.stopGuidanceAudio()
+                CaptureController.startGuidanceAudio(applicationContext)
+                result.success(true)
+            }
+
             "shareLog" -> shareLog(result)
 
             "sessionHeader" -> result.success(CaptureController.sessionHeaderJson())
@@ -188,6 +228,7 @@ class MainActivity : FlutterActivity() {
         add(Manifest.permission.CAMERA)
         add(Manifest.permission.RECORD_AUDIO)
         add(Manifest.permission.ACCESS_FINE_LOCATION)
+        add(Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             add(Manifest.permission.POST_NOTIFICATIONS)
         }

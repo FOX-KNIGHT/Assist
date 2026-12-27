@@ -46,7 +46,7 @@ class PhysicsRequest(BaseModel):
 async def physics(payload: PhysicsRequest):
     """Direct access to all 12 physics capabilities."""
     m = _main()
-    result = await m.physics_request({"type": payload.type, **payload.params}, timeout_ms=1000)
+    result = await m.physics_request({**payload.params, "type": payload.type}, timeout_ms=1000)
     if result.get("status") in ("unavailable", "timeout"):
         raise HTTPException(
             status_code=503,
@@ -60,11 +60,16 @@ class PoetRequest(BaseModel):
     scene_tags: list = []
 
 
+_MAX_IMAGE_B64_CHARS = 10 * 1024 * 1024
+
+
 @router.post("/api/describe_scene", dependencies=[Depends(verify_api_key)])
 async def describe_scene(payload: PoetRequest, mode: str = "poet"):
     m = _main()
     mgr = m.manager
-    frame = m._decode_b64_frame(payload.image_b64)
+    if len(payload.image_b64) > _MAX_IMAGE_B64_CHARS:
+        raise HTTPException(status_code=413, detail="image_b64 exceeds size limit.")
+    frame = await asyncio.to_thread(m._decode_b64_frame, payload.image_b64) if payload.image_b64 else None
     if frame is not None and getattr(mgr.cognitive_vision, "vlm_loaded", False):
         description = await asyncio.to_thread(mgr.cognitive_vision.describe_scene_poetically, frame)
         source = "vlm"
@@ -81,7 +86,8 @@ async def describe_scene(payload: PoetRequest, mode: str = "poet"):
 @router.get("/api/temporal_changes", dependencies=[Depends(verify_api_key)])
 async def temporal_changes(window_days: float = 14.0):
     mgr = _main().manager
-    return {"window_days": window_days, "changes": mgr.rag_orchestrator.temporal_summary(window_days)}
+    changes = await asyncio.to_thread(mgr.rag_orchestrator.temporal_summary, window_days)
+    return {"window_days": window_days, "changes": changes}
 
 
 class TemporalObservation(BaseModel):
@@ -93,8 +99,9 @@ class TemporalObservation(BaseModel):
 @router.post("/api/temporal_observation", dependencies=[Depends(verify_api_key)])
 async def temporal_observation(payload: TemporalObservation):
     mgr = _main().manager
-    mgr.rag_orchestrator.record_temporal_observation(payload.entity, payload.location, payload.state)
-    return {"status": "recorded", "history": mgr.rag_orchestrator.describe_change(payload.entity, payload.location)}
+    await asyncio.to_thread(mgr.rag_orchestrator.record_temporal_observation, payload.entity, payload.location, payload.state)
+    history = await asyncio.to_thread(mgr.rag_orchestrator.describe_change, payload.entity, payload.location)
+    return {"status": "recorded", "history": history}
 
 
 @router.get("/api/drift_heatmap", dependencies=[Depends(verify_api_key)])
@@ -111,7 +118,9 @@ class SolarHeadingRequest(BaseModel):
 @router.post("/api/solar_heading", dependencies=[Depends(verify_api_key)])
 async def solar_heading(payload: SolarHeadingRequest):
     m = _main()
-    frame = m._decode_b64_frame(payload.image_b64)
+    if len(payload.image_b64) > _MAX_IMAGE_B64_CHARS:
+        raise HTTPException(status_code=413, detail="image_b64 exceeds size limit.")
+    frame = await asyncio.to_thread(m._decode_b64_frame, payload.image_b64) if payload.image_b64 else None
     result = await asyncio.to_thread(perception.solar_shadow_heading, frame, payload.latitude, payload.longitude, None)
     if result["usable"]:
         m.manager.tts_mixer.play_spatial_audio(result["note"], urgency=2)
@@ -131,7 +140,9 @@ class FrameAnalysisRequest(BaseModel):
 async def analyze_frame(payload: FrameAnalysisRequest):
     m = _main()
     mgr = m.manager
-    frame = m._decode_b64_frame(payload.image_b64)
+    if len(payload.image_b64) > _MAX_IMAGE_B64_CHARS:
+        raise HTTPException(status_code=413, detail="image_b64 exceeds size limit.")
+    frame = await asyncio.to_thread(m._decode_b64_frame, payload.image_b64)
     if frame is None:
         raise HTTPException(status_code=400, detail="image_b64 did not decode to an image")
 

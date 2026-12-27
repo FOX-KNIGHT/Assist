@@ -165,12 +165,13 @@ class SocketSource:
     so a wired connection with no secret configured is exactly today's unchanged behaviour.
     """
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 9000, connect_timeout: float = 5.0,
+    def __init__(self, host: str = "127.0.0.1", port: int = 9100, connect_timeout: float = 5.0,
                  shared_secret: str | None = None):
         self.host = host
         self.port = port
         self.connect_timeout = connect_timeout
-        self.shared_secret = shared_secret
+        stripped = shared_secret.strip() if shared_secret else ""
+        self.shared_secret = stripped or None
         self._sock: socket.socket | None = None
 
     def __enter__(self) -> "SocketSource":
@@ -190,6 +191,8 @@ class SocketSource:
         self._sock.settimeout(ConnectionAuthenticator.TIMEOUT_S)
         try:
             nonce_len = struct.unpack(">I", self._recv_exact(4))[0]
+            if not (1 <= nonce_len <= 1024):
+                raise ConnectionError(f"implausible nonce length {nonce_len}")
             nonce = self._recv_exact(nonce_len)
             response = ConnectionAuthenticator.response_for(nonce, self.shared_secret)
             self._sock.sendall(struct.pack(">I", len(response)) + response)
@@ -328,6 +331,8 @@ def decode_imu_batch(payload: bytes) -> list[ImuSample]:
             raise ProtocolError(f"IMU batch truncated at sample {index} of {count}")
         sensor_id, ts, x, y, z = _IMU_XYZ.unpack_from(payload, offset)
         offset += _IMU_XYZ.size
+        if sensor_id not in (SENSOR_GYRO, SENSOR_ACCEL, SENSOR_ROTATION_VECTOR):
+            raise ProtocolError(f"unknown IMU sensor_id {sensor_id} at sample {index}")
         w = None
         if sensor_id == SENSOR_ROTATION_VECTOR:
             if offset + _IMU_W.size > len(payload):
@@ -443,7 +448,7 @@ class Receiver:
                     sink.write(packet.payload)
                 self.stats.packets += 1
                 self.stats.payload_bytes += len(packet.payload) + PACKET_HEADER_SIZE
-                self.stats.note_latency(packet.timestamp_ns, time.time_ns())
+                self.stats.note_latency(packet.timestamp_ns, time.monotonic_ns())
                 try:
                     self._dispatch(packet)
                 except ProtocolError as exc:
@@ -551,16 +556,23 @@ def format_session_header(header: dict[str, Any]) -> str:
     add("=" * 72)
     add("SESSION HEADER")
     add("=" * 72)
-    add(f"  session      {session.get('id', '?')}")
-    add(f"  started      {session.get('wall_clock_utc_iso', '?')}  "
+    add(f"  session      {session.get('session_id') or session.get('id', '?')}")
+    add(f"  started      {session.get('wall_clock_utc_iso') or session.get('start_iso', '?')}  "
         f"(device clock {session.get('elapsed_realtime_ns', '?')} ns)")
-    add(f"  device       {device.get('manufacturer', '?')} {device.get('model', '?')}  "
-        f"Android {device.get('android_release', '?')} (SDK {device.get('sdk_int', '?')})")
+    platform = device.get("platform")
+    os_ver = device.get("os_version") or device.get("android_release", "?")
+    if platform and str(platform).lower() == "ios":
+        os_desc = f"iOS {os_ver}"
+    else:
+        os_desc = f"Android {os_ver} (SDK {device.get('sdk_int', '?')})"
+    add(f"  device       {device.get('manufacturer', '?')} {device.get('model', '?')}  {os_desc}")
     add(f"  app          {device.get('app_version', '?')} (build {device.get('app_build', '?')})")
     add("")
 
     add("  CLOCK")
     matches = clock.get("camera_matches_sensors")
+    if matches is None:
+        matches = clock.get("matches_sensor_clock")
     verdict = "OK — frames and IMU share a clock" if matches else "MISMATCH"
     add(f"    camera timestamp source  {clock.get('camera_timestamp_source', '?')}   [{verdict}]")
     add(f"    realtime - uptime        {clock.get('realtime_minus_uptime_ns', '?')} ns")
@@ -569,12 +581,12 @@ def format_session_header(header: dict[str, Any]) -> str:
     add("")
 
     add("  CAMERA")
-    add(f"    id {camera.get('id', '?')}   facing {camera.get('lens_facing', '?')}   "
+    add(f"    id {camera.get('id', '?')}   facing {camera.get('lens_facing') or camera.get('facing', '?')}   "
         f"orientation {camera.get('sensor_orientation', '?')}deg   "
         f"level {camera.get('hardware_level', '?')}")
     active = camera.get("active_array_size") or {}
     add(f"    active array   {active.get('width', '?')} x {active.get('height', '?')}")
-    configured = camera.get("configured_output", {})
+    configured = camera.get("configured_output") or camera
     add(f"    output         {configured.get('width', '?')} x {configured.get('height', '?')} "
         f"@ {configured.get('target_fps', '?')} fps  {configured.get('format', '?')}")
     add("")
@@ -690,7 +702,7 @@ class StatsPrinter:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="BLIND Sensor Bridge receiver")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=9000)
+    parser.add_argument("--port", type=int, default=9100)
     parser.add_argument("--wireless-secret", default=os.environ.get("WIRELESS_SHARED_SECRET"),
                          help="Required when connecting to a phone in wireless mode (see "
                               "WirelessConfig.kt); must match the value configured on the phone. "

@@ -12,7 +12,7 @@ import { TopBar } from './components/TopBar';
 import { VisionFeed } from './components/VisionFeed';
 import { VitalsCard } from './components/VitalsCard';
 import { useTelemetry } from './hooks/useTelemetry';
-import { apiFetch, clearApiKey, describeError, getApiKey, setApiKey } from './lib/api';
+import { apiFetch, clearApiKey, describeError, getApiKey, setApiKey, setUnauthorizedHandler } from './lib/api';
 import { deriveSpine } from './lib/status';
 import type { DebriefData, HonestyFeatures } from './lib/types';
 
@@ -40,8 +40,21 @@ export function Dashboard() {
   const handleRejected = useCallback(() => {
     clearApiKey();
     setHasKey(false);
+    setAssistancePaused(false);
+    setHonesty(null);
+    setDebrief(null);
+    setDebriefOpen(false);
+    setActionStatus(null);
+    setSmsStatus(null);
+    setCaregiverOpen(false);
+    setVoiceOpen(false);
     setAuthError('Dashboard API key rejected. Enter the backend DASHBOARD_API_KEY.');
   }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(handleRejected);
+    return () => setUnauthorizedHandler(null);
+  }, [handleRejected]);
 
   const telemetryHandle = useTelemetry({
     enabled: hasKey,
@@ -54,6 +67,8 @@ export function Dashboard() {
     const id = setInterval(() => setNowMs(Date.now()), 5000);
     return () => clearInterval(id);
   }, [hasKey]);
+
+  const { appendLog } = telemetryHandle;
 
   // Load feature verification honesty matrix once authenticated.
   useEffect(() => {
@@ -68,13 +83,13 @@ export function Dashboard() {
       })
       .catch((err) => {
         if (!cancelled) {
-          telemetryHandle.appendLog('warning', describeError(err));
+          appendLog('warning', describeError(err));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [hasKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hasKey, appendLog]);
 
   const handleKeySubmit = (key: string) => {
     setApiKey(key);
@@ -165,6 +180,8 @@ export function Dashboard() {
       if (res.ok) {
         telemetryHandle.markFaceApproved();
         telemetryHandle.appendLog('success', `Face ${pid} approved by caregiver.`);
+      } else {
+        telemetryHandle.appendLog('warning', `Face approval rejected (HTTP ${res.status}).`);
       }
     } catch (e) {
       telemetryHandle.appendLog('warning', `Face approval failed: ${describeError(e)}`);
@@ -230,6 +247,7 @@ export function Dashboard() {
             <VitalsCard
               telemetry={telemetryHandle.telemetry}
               link={telemetryHandle.link}
+              nowMs={nowMs}
             />
             <FaceCard
               match={telemetryHandle.faceMatch}
@@ -262,11 +280,11 @@ export function Dashboard() {
         </div>
       </main>
 
-      {caregiverOpen ? (
+      {caregiverOpen && telemetryHandle.sosSince === null ? (
         <CaregiverControls
           telemetry={telemetryHandle.telemetry}
           assistancePaused={assistancePaused}
-          sosActive={telemetryHandle.sosSince !== null}
+          sosActive={false}
           pendingAction={pendingAction}
           actionStatus={actionStatus}
           smsStatus={smsStatus}
@@ -280,6 +298,8 @@ export function Dashboard() {
         <SosTakeover
           since={telemetryHandle.sosSince}
           safeHavenPending={pendingAction === 'CAREGIVER_SAFE_HAVEN_ROUTE'}
+          actionStatus={actionStatus}
+          smsStatus={smsStatus}
           onRouteSafeHaven={() => handleEmergencyAction('CAREGIVER_SAFE_HAVEN_ROUTE')}
           onDismiss={telemetryHandle.dismissSos}
         />

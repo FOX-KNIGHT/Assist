@@ -17,8 +17,10 @@ Auth: Bearer IPC_SECRET (same secret as the main python_engine uses).
 """
 
 import base64
+import binascii
 import hmac
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -56,7 +58,9 @@ NEWLINE = chr(10)
 # State (module-level singletons, initialised at startup)
 # ---------------------------------------------------------------------------
 _embedder: Embedder | None = None
+_embedder_lock = threading.Lock()
 _gallery: Gallery | None = None
+_MAX_FRAME_B64_CHARS = 10 * 1024 * 1024
 
 # ---------------------------------------------------------------------------
 # Startup / shutdown
@@ -90,10 +94,17 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:8000"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 # ---------------------------------------------------------------------------
@@ -160,13 +171,24 @@ class MatchResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _require_ready() -> tuple[Embedder, Gallery]:
+    if _embedder is None or _gallery is None:
+        raise HTTPException(status_code=503, detail="Face recognition service still initializing.")
+    return _embedder, _gallery
+
+
 def _decode_frame(b64: str) -> np.ndarray:
-    """Decode a base64 JPEG to a BGR numpy array."""
-    raw = base64.b64decode(b64)
+    """Decode a base64 JPEG to a BGR numpy array with size cap and HTTP 400 on invalid input."""
+    if len(b64) > _MAX_FRAME_B64_CHARS:
+        raise HTTPException(status_code=413, detail="Image payload exceeds size limit.")
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid base64 image payload: {exc}")
     arr = np.frombuffer(raw, dtype=np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
-        raise ValueError("Could not decode image from base64 payload.")
+        raise HTTPException(status_code=400, detail="Could not decode image from base64 payload.")
     return img
 
 
@@ -192,25 +214,21 @@ def recognize(req: FrameRequest, _: None = Depends(_require_auth)):
     ADVISORY ONLY — the caller must enforce a timeout and treat any error as
     state="unknown". Never let this call block a safety decision.
     """
+    embedder, gallery = _require_ready()
     frame = _decode_frame(req.frame_b64)
-    # FACE-05: embed() returns every face, largest first — embed_one() is literally its first
-    # element. Calling it directly gives the count for free, with no extra inference.
-    _faces = _embedder.embed(frame)
+    with _embedder_lock:
+        _faces = embedder.embed(frame)
     _n_faces = len(_faces)
     embedding = _faces[0][0] if _faces else None
     if embedding is None:
-        # No face in the frame at all — distinct from an unrecognised one (FACE-02).
-        # FACE-03: report the real threshold even here. A response carrying threshold=0.0
-        # reads as "everything clears the bar", which is the precise misreading this whole
-        # fix exists to prevent.
         return MatchResponse(
             state="unknown", pid=None, name=None, score=0.0,
-            threshold=_gallery.announce_t,
+            threshold=gallery.announce_t,
             intro_text=None, approved=None, face_detected=False, faces_detected=0
         )
 
-    d = _gallery.match_detail(embedding)
-    person = _gallery.people.get(d["pid"]) if d["pid"] else None
+    d = gallery.match_detail(embedding)
+    person = gallery.people.get(d["pid"]) if d["pid"] else None
 
     # FACE-03: every recognition decision is auditable from the log alone.
     #
@@ -253,59 +271,64 @@ def enroll(req: EnrollRequest, _: None = Depends(_require_auth)):
     POST /approve/{pid} before the system will announce their name.
     This closes the elder-impersonation vector.
     """
+    embedder, gallery = _require_ready()
+    clean_name = req.name.strip()
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Name cannot be empty.")
     frame = _decode_frame(req.frame_b64)
-    embedding = _embedder.embed_one(frame)
+    with _embedder_lock:
+        embedding = embedder.embed_one(frame)
     if embedding is None:
         raise HTTPException(
             status_code=422,
             detail="No face detected in the frame. Move closer or improve lighting."
         )
 
-    pid = _gallery.new_pid()
-    _gallery.add(
+    pid = gallery.new_pid()
+    gallery.add(
         pid=pid,
-        name=req.name.strip(),
+        name=clean_name,
         embedding=embedding,
         intro_text=req.intro_text.strip(),
         approved=False,   # INVARIANT: always False — caregiver must approve
     )
-    _gallery.save(GALLERY_PATH)
-    return {"ok": True, "pid": pid, "name": req.name, "approved": False}
+    gallery.save(GALLERY_PATH)
+    return {"ok": True, "pid": pid, "name": clean_name, "approved": False}
 
 
 @app.post("/approve/{pid}")
 def approve(pid: str, _: None = Depends(_require_auth)):
-    """Caregiver-only: approve a provisionally-enrolled person.
-
-    After approval, the system is permitted to announce the person's name.
-    Before approval it will only say 'you have met this person before'.
-    """
-    ok = _gallery.approve(pid)
+    """Caregiver-only: approve a provisionally-enrolled person."""
+    _, gallery = _require_ready()
+    ok = gallery.approve(pid)
     if not ok:
         raise HTTPException(status_code=404, detail=f"Person {pid!r} not found in gallery.")
-    _gallery.save(GALLERY_PATH)
+    gallery.save(GALLERY_PATH)
     return {"ok": True, "pid": pid}
 
 
 @app.delete("/persons/{pid}")
 def remove_person(pid: str, _: None = Depends(_require_auth)):
     """Remove a person from the gallery entirely."""
-    if not _gallery.remove(pid):
+    _, gallery = _require_ready()
+    if not gallery.remove(pid):
         raise HTTPException(status_code=404, detail=f"Person {pid!r} not found.")
-    _gallery.save(GALLERY_PATH)
+    gallery.save(GALLERY_PATH)
     return {"ok": True, "pid": pid}
 
 
 @app.get("/gallery")
 def get_gallery(_: None = Depends(_require_auth)):
     """List all persons currently in the gallery."""
-    return {"persons": _gallery.all_persons()}
+    _, gallery = _require_ready()
+    return {"persons": gallery.all_persons()}
 
 
 @app.post("/gallery/save")
 def save_gallery(_: None = Depends(_require_auth)):
     """Persist gallery.json to disk (auto-saved on enroll/approve/delete too)."""
-    _gallery.save(GALLERY_PATH)
+    _, gallery = _require_ready()
+    gallery.save(GALLERY_PATH)
     return {"ok": True, "path": str(GALLERY_PATH)}
 
 
@@ -314,4 +337,6 @@ def save_gallery(_: None = Depends(_require_auth)):
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8001)
+    host = os.environ.get("FACE_REC_HOST", "127.0.0.1")
+    port = int(os.environ.get("FACE_REC_PORT", "8001"))
+    uvicorn.run(app, host=host, port=port)

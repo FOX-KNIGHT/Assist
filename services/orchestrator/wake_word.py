@@ -32,6 +32,8 @@ per-word with a similarity ratio rather than on the whole string.
 import difflib
 import os
 
+from env_config import env_float
+
 # Phrases that open a command window. Multiple, because the user should not have to remember one
 # exact string, and because each survives ASR differently.
 WAKE_PHRASES = tuple(
@@ -47,12 +49,12 @@ WAKE_PHRASES = tuple(
 
 # How close a heard word must be to count. 0.75 accepts "assistance"/"assistant" (0.95) and
 # "assistant"/"a system" is rejected; below ~0.7 unrelated short words start matching.
-WAKE_SIMILARITY = float(os.environ.get("WAKE_SIMILARITY", "0.75"))
+WAKE_SIMILARITY = env_float("WAKE_SIMILARITY", 0.75)
 
 # After waking, this many seconds of follow-up speech are treated as commands without needing the
 # phrase again — so "hey assistant" / "take me to the kitchen" works as two utterances, which is
 # how people actually speak to these things.
-WAKE_WINDOW_S = float(os.environ.get("WAKE_WINDOW_S", "12.0"))
+WAKE_WINDOW_S = env_float("WAKE_WINDOW_S", 12.0)
 
 
 def _similar(a: str, b: str) -> float:

@@ -39,7 +39,10 @@ class RunnerTests: XCTestCase {
       speedMps: nil
     )
     XCTAssertEqual(gps.count, 36)
-    let altBits = gps.subdata(in: 16..<24).withUnsafeBytes { $0.load(as: UInt64.self) }
+    var altBits: UInt64 = 0
+    _ = withUnsafeMutableBytes(of: &altBits) { dst in
+      gps.copyBytes(to: dst, from: (gps.startIndex + 16)..<(gps.startIndex + 24))
+    }
     XCTAssertTrue(Double(bitPattern: UInt64(littleEndian: altBits)).isNaN)
   }
 

@@ -23,9 +23,11 @@ if [ -d ".venv" ] && [ ! -x ".venv/bin/python" ]; then
 fi
 
 if [ ! -f "$ROOT/.env" ]; then
-    echo "[FACE_SVC] [warn] No .env at repo root; IPC_SECRET will be empty."
+    echo "[FACE_SVC] [warn] No .env at repo root; service.py will ABORT if IPC_SECRET is unset."
 fi
 
-echo "[FACE_SVC] Starting face recognition sidecar on :8001..."
+FACE_HOST="${FACE_REC_HOST:-127.0.0.1}"
+FACE_PORT="${FACE_REC_PORT:-8001}"
+echo "[FACE_SVC] Starting face recognition sidecar on ${FACE_HOST}:${FACE_PORT}..."
 echo "[FACE_SVC] First run in a fresh checkout needs 'uv sync' here first."
-exec uv run uvicorn service:app --host 0.0.0.0 --port 8001
+exec uv run uvicorn service:app --host "$FACE_HOST" --port "$FACE_PORT"

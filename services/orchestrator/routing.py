@@ -190,7 +190,22 @@ class RoutingEngine:
         if not nmea_sentence.startswith("$GNGGA") and not nmea_sentence.startswith("$GPGGA"):
             return {}
 
-        parts = nmea_sentence.split(',')
+        body = nmea_sentence.strip()
+        if "*" in body:
+            payload, _, csum_hex = body.partition("*")
+            if len(csum_hex) < 2 or not payload.startswith("$"):
+                return {}
+            calc = 0
+            for ch in payload[1:]:
+                calc ^= ord(ch)
+            try:
+                if calc != int(csum_hex[:2], 16):
+                    return {}
+            except ValueError:
+                return {}
+            body = payload
+
+        parts = body.split(',')
         if len(parts) < 10 or not parts[2] or not parts[4]:
             return {}
 
@@ -208,6 +223,9 @@ class RoutingEngine:
             lon = lon_deg + (lon_min / 60.0)
             if parts[5] == 'W': lon = -lon
 
+            if not (math.isfinite(lat) and math.isfinite(lon) and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+                return {}
+
             fix_quality = int(parts[6])
             fix_type, accuracy_m = self.GPS_FIX_QUALITY.get(fix_quality, ("unknown", 10.0))
 
@@ -219,6 +237,10 @@ class RoutingEngine:
             if accuracy_m is not None:
                 accuracy_m = round(accuracy_m * max(1.0, hdop), 3)
 
+            alt = float(parts[9]) if parts[9] else None
+            if alt is not None and not math.isfinite(alt):
+                alt = None
+
             return {
                 "latitude": lat,
                 "longitude": lon,
@@ -226,7 +248,7 @@ class RoutingEngine:
                 "fix_type": fix_type,
                 "accuracy_m": accuracy_m,
                 "is_rtk_fixed": fix_quality in (4, 5),
-                "altitude": float(parts[9]),
+                "altitude": alt,
             }
         except ValueError:
             return {}
@@ -334,35 +356,27 @@ class RoutingEngine:
         if start not in self.graph or end not in self.graph:
             return {"options": [], "spoken": "I cannot re-plan from here — you are off the floor plan."}
 
-        removed = []
-        for a, b in (blocked, (blocked[1], blocked[0])):
-            if self.graph.has_edge(a, b):
-                removed.append((a, b, dict(self.graph.get_edge_data(a, b))))
-                self.graph.remove_edge(a, b)
+        blocked_edges = {blocked, (blocked[1], blocked[0])}
+        view = nx.restricted_view(self.graph, (), blocked_edges)
 
         options = []
+        weight_key = {"FASTEST": "time_cost", "SAFEST": "danger_cost",
+                      "FAMILIAR": "unfamiliarity_cost"}.get(objective.upper(), "danger_cost")
         try:
-            weight_key = {"FASTEST": "time_cost", "SAFEST": "danger_cost",
-                          "FAMILIAR": "unfamiliarity_cost"}.get(objective.upper(), "danger_cost")
-            try:
-                paths = nx.shortest_simple_paths(self.graph, start, end, weight=weight_key)
-                for path in paths:
-                    if len(options) >= 2:
-                        break
-                    cost = sum(float((self.graph.get_edge_data(a, b) or {}).get(weight_key, 1))
-                               for a, b in zip(path, path[1:]))
-                    first_edge = self.graph.get_edge_data(path[0], path[1]) or {}
-                    options.append({
-                        "path": path,
-                        "cost": round(cost, 1),
-                        "first_step": first_edge.get("instruction", f"Proceed to {path[1]}."),
-                    })
-            except (nx.NetworkXNoPath, nx.NodeNotFound):
-                pass
-        finally:
-            # Always restore — see the docstring. A transient blockage must not edit the map.
-            for a, b, data in removed:
-                self.graph.add_edge(a, b, **data)
+            paths = nx.shortest_simple_paths(view, start, end, weight=weight_key)
+            for path in paths:
+                if len(options) >= 2:
+                    break
+                cost = sum(float((view.get_edge_data(a, b) or {}).get(weight_key, 1))
+                           for a, b in zip(path, path[1:]))
+                first_edge = view.get_edge_data(path[0], path[1]) or {}
+                options.append({
+                    "path": path,
+                    "cost": round(cost, 1),
+                    "first_step": first_edge.get("instruction", f"Proceed to {path[1]}."),
+                })
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            pass
 
         if not options:
             return {"options": [],
@@ -890,9 +904,11 @@ class ADLMonitor:
         # Define dangerous appliance states
         self.danger_states = {
             "stove": ["red", "glowing", "fire", "smoke", "on"],
+            "oven": ["hot", "glowing", "fire", "smoke", "on", "open"],
             "iron": ["hot", "plugged in"],
             "water": ["spill", "boiling"],
-            "door": ["open", "ajar"]
+            "front_door": ["open", "ajar"],
+            "door": ["open", "ajar"],
         }
         
         # Stateful tracking for Feature 131
@@ -919,7 +935,7 @@ class ADLMonitor:
                 is_dangerous = False
                 for danger in dangers:
                     if danger in tags_lower:
-                        self.appliance_status[appliance] = {"state": danger, "last_seen": time.time()}
+                        self.appliance_status[appliance] = {"state": danger, "last_seen": time.monotonic()}
                         warning_msg.append(f"WARNING: {appliance.upper()} is {danger.upper()}!")
                         is_dangerous = True
                         break
@@ -935,7 +951,7 @@ class ADLMonitor:
 
     def _check_abandoned_appliances(self) -> str:
         """Checks if the user is leaving a dangerous appliance unattended."""
-        current_time = time.time()
+        current_time = time.monotonic()
         abandoned_warnings = []
         
         for app, info in list(self.appliance_status.items()):

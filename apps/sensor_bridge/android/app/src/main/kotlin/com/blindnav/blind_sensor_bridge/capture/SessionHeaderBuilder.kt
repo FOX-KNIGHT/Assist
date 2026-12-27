@@ -375,10 +375,12 @@ class SessionHeaderBuilder(private val context: Context) {
         }
 
     private fun deviceBlock(): JSONObject = JSONObject().apply {
+        put("platform", "android")
         put("manufacturer", Build.MANUFACTURER)
         put("model", Build.MODEL)
         put("device", Build.DEVICE)
         put("hardware", Build.HARDWARE)
+        put("os_version", Build.VERSION.RELEASE)
         put("android_release", Build.VERSION.RELEASE)
         put("sdk_int", Build.VERSION.SDK_INT)
         put("app_version", appVersionName())
@@ -477,8 +479,8 @@ class SessionHeaderBuilder(private val context: Context) {
                 put("reporting_mode", reportingModeName(sensor.reportingMode))
                 put(
                     "note",
-                    "Registered with SENSOR_DELAY_FASTEST and decimated in software to " +
-                        "requested_rate_hz; the HAL chooses its own rate regardless of what is asked."
+                    "Registered with requested samplingPeriodUs matching requested_rate_hz " +
+                        "and decimated in software when the HAL delivers faster."
                 )
             })
         }

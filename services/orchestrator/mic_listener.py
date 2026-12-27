@@ -41,6 +41,8 @@ from dotenv import load_dotenv
 # PROTOCOL.md's header that could quietly drift from it.
 from vision_source import PhoneBridgeSource
 
+from pathlib import Path
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 load_dotenv()
 DASHBOARD_API_KEY = os.environ.get("DASHBOARD_API_KEY", "")
 PHONE_BRIDGE_ENDPOINT = os.environ.get("PHONE_BRIDGE_ENDPOINT", "tcp://127.0.0.1:5560")
@@ -133,11 +135,12 @@ WAKE_DEBUG = os.environ.get("WAKE_DEBUG", "").strip().lower() in ("1", "true", "
 # speech out of silence; being slightly too sensitive costs one wasted ASR call, while being too
 # insensitive costs every command the user will ever give. Strictness belongs in the wake-phrase
 # matcher (wake_word.WAKE_SIMILARITY), which is where false activations are actually prevented.
-NOISE_FLOOR_MIN = float(os.environ.get("MIC_NOISE_FLOOR_MIN", "12.0"))
-NOISE_FLOOR_MAX = float(os.environ.get("MIC_NOISE_FLOOR_MAX", "900.0"))
+from env_config import env_float   # CFG-01
+NOISE_FLOOR_MIN = env_float("MIC_NOISE_FLOOR_MIN", 12.0)
+NOISE_FLOOR_MAX = env_float("MIC_NOISE_FLOOR_MAX", 900.0)
 # How fast the floor tracks ambient level, per non-speech packet. Slow: it must follow a room, not
 # a footstep.
-NOISE_FLOOR_ADAPT = float(os.environ.get("MIC_NOISE_FLOOR_ADAPT", "0.01"))
+NOISE_FLOOR_ADAPT = env_float("MIC_NOISE_FLOOR_ADAPT", 0.01)
 
 
 def _dbg(stage: str, detail: str = "") -> None:
@@ -282,6 +285,10 @@ class UtteranceSegmenter:
 
 
 def _recognize_and_forward(recognizer, pcm: bytes, language: str):
+    from env_config import env_bool
+    if env_bool("LOCAL_ONLY_PRIVACY_MODE", False):
+        _dbg("asr.skip", "LOCAL_ONLY_PRIVACY_MODE=1 — refusing Google Cloud ASR upload.")
+        return
     import speech_recognition as sr
 
     audio = sr.AudioData(pcm, SAMPLE_RATE_HZ, SAMPLE_WIDTH_BYTES)
@@ -384,11 +391,12 @@ def listen_from_phone(language: str = "en-US"):
     import speech_recognition as sr
 
     if not DASHBOARD_API_KEY:
-        print("[MIC] WARNING: DASHBOARD_API_KEY is not set — /api/voice_query will 401.")
+        print("[MIC] WARNING: DASHBOARD_API_KEY is not set — /api/voice_query will return 403 (or 401).")
 
     ctx = zmq.Context.instance()
     sock = ctx.socket(zmq.SUB)
     sock.setsockopt(zmq.SUBSCRIBE, b"audio")
+    sock.setsockopt(zmq.LINGER, 0)
     sock.connect(PHONE_BRIDGE_ENDPOINT)
     print(f"[MIC] Subscribed to phone audio at {PHONE_BRIDGE_ENDPOINT}. "
           f"Calibrating ambient noise from the phone's mic...")
@@ -410,33 +418,36 @@ def listen_from_phone(language: str = "en-US"):
 
     threading.Thread(target=_asr_worker, name="mic-asr-worker", daemon=True).start()
 
-    while True:
-        try:
-            parts = sock.recv_multipart()
-        except Exception as e:
-            print(f"[MIC] ZMQ recv failed: {type(e).__name__}: {e}")
-            time.sleep(0.5)
-            continue
-        if len(parts) < 2:
-            continue
-        try:
-            ptype, _ts, pcm = PhoneBridgeSource.unpack_packet(parts[1])
-        except ValueError as e:
-            print(f"[MIC] Framing error, dropping packet: {e}")
-            continue
-        if ptype != PhoneBridgeSource.TYPE_AUDIO:
-            continue
-
-        utterance = segmenter.push(pcm)
-        if utterance is not None:
+    try:
+        while True:
             try:
-                asr_queue.put_nowait(utterance)
-            except queue.Full:
+                parts = sock.recv_multipart()
+            except Exception as e:
+                print(f"[MIC] ZMQ recv failed: {type(e).__name__}: {e}")
+                time.sleep(0.5)
+                continue
+            if len(parts) < 2:
+                continue
+            try:
+                ptype, _ts, pcm = PhoneBridgeSource.unpack_packet(parts[1])
+            except ValueError as e:
+                print(f"[MIC] Framing error, dropping packet: {e}")
+                continue
+            if ptype != PhoneBridgeSource.TYPE_AUDIO:
+                continue
+
+            utterance = segmenter.push(pcm)
+            if utterance is not None:
                 try:
-                    asr_queue.get_nowait()
                     asr_queue.put_nowait(utterance)
-                except Exception:
-                    pass
+                except queue.Full:
+                    try:
+                        asr_queue.get_nowait()
+                        asr_queue.put_nowait(utterance)
+                    except Exception:
+                        pass
+    finally:
+        sock.close(linger=0)
 
 
 def _listen_local_via_sounddevice(recognizer, segmenter: UtteranceSegmenter, language: str):
@@ -459,7 +470,7 @@ def listen_from_local_mic(language: str = "en-US"):
     import speech_recognition as sr
 
     if not DASHBOARD_API_KEY:
-        print("[MIC] WARNING: DASHBOARD_API_KEY is not set — /api/voice_query will 401.")
+        print("[MIC] WARNING: DASHBOARD_API_KEY is not set — /api/voice_query will return 403 (or 401).")
     r = sr.Recognizer()
     try:
         mic = sr.Microphone()

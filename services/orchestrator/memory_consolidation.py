@@ -30,15 +30,12 @@ def consolidate_daily_memories(raw_memory_logs: list) -> dict:
     
     if HAS_LLM:
         try:
-            # We initialize via the factory which falls back to Ollama if needed
             from llm_factory import get_llm
             llm = get_llm(temperature=0.2)
-            
-            parser = JsonOutputParser(pydantic_object=MemoryWisdom)
-            
-            # Formulate the prompt
-            prompt = PromptTemplate(
-                template="""Analyze the following spatial and threat logs for a blind user's daily navigation.
+            if llm is not None:
+                parser = JsonOutputParser(pydantic_object=MemoryWisdom)
+                prompt = PromptTemplate(
+                    template="""Analyze the following spatial and threat logs for a blind user's daily navigation.
 Identify any recurring obstacles, patterns, or dangerous zones.
 Extract this into 'generalized_learnings' and 'high_risk_zones'.
 
@@ -46,45 +43,24 @@ Extract this into 'generalized_learnings' and 'high_risk_zones'.
 
 Logs:
 {logs}""",
-                input_variables=["logs"],
-                partial_variables={"format_instructions": parser.get_format_instructions()},
-            )
-            
-            chain = prompt | llm | parser
-            
-            print("[MEMORY CONSOLIDATION] Sending logs to LLM for deep analysis...")
-            # Execute actual LLM invocation
-            wisdom = chain.invoke({"logs": json.dumps(raw_memory_logs)})
-            
-            print("[MEMORY CONSOLIDATION] Success. Generated 'Wisdom':")
-            print(json.dumps(wisdom, indent=2))
-            return wisdom
-            
+                    input_variables=["logs"],
+                    partial_variables={"format_instructions": parser.get_format_instructions()},
+                )
+                chain = prompt | llm | parser
+                print("[MEMORY CONSOLIDATION] Sending logs to LLM for deep analysis...")
+                wisdom = chain.invoke({"logs": json.dumps(raw_memory_logs)})
+                print("[MEMORY CONSOLIDATION] Success. Generated 'Wisdom':")
+                print(json.dumps(wisdom, indent=2))
+                return wisdom
         except Exception as e:
-            # Deep-scan fix: this used to also set the module-global HAS_LLM = False, which
-            # doesn't mean what it looks like it means. HAS_LLM should record one fact — did the
-            # langchain import succeed — not "did the most recent LLM call happen to succeed".
-            # consolidate_daily_memories runs once as an overnight batch job; a single transient
-            # failure here (Ollama momentarily unreachable, one malformed JSON response) used to
-            # permanently flip the shared flag for the rest of the process's uptime — silently
-            # downgrading post_trip_spatial_debriefing too, a completely different feature that
-            # checks the same global, with no relationship to why consolidation failed once. Each
-            # call now degrades to its own fallback for that call only and is free to try the LLM
-            # again next time, exactly like every other optional-LLM call site elsewhere in this
-            # codebase (routing.py, rag.py) already does.
-            print(f"[MEMORY CONSOLIDATION] LLM execution failed, falling back to heuristics: {e}")
+            print(f"[MEMORY CONSOLIDATION] LLM execution failed, returning honest empty summary: {e}")
 
-    # Fallback if LLM fails or is not available
+    # Honest fallback: do NOT fabricate learnings or hazards when no LLM is available.
     wisdom = {
         "generalized_learnings": [],
-        "high_risk_zones": []
+        "high_risk_zones": [],
+        "note": "LLM unavailable — no synthetic learnings fabricated.",
     }
-    if len(raw_memory_logs) > 5:
-        wisdom["generalized_learnings"].append("User struggles with uneven pavement. Increase tactile warning buffer by 0.5 meters.")
-        wisdom["high_risk_zones"].append("Unknown area with frequent erratic traffic.")
-        
-    print("[MEMORY CONSOLIDATION] Success (Heuristics). Generated 'Wisdom':")
-    print(json.dumps(wisdom, indent=2))
     return wisdom
 
 def post_trip_spatial_debriefing(trip_logs: list) -> str:
@@ -95,40 +71,46 @@ def post_trip_spatial_debriefing(trip_logs: list) -> str:
     if not trip_logs:
         return "No recent trip data to debrief."
         
-    global HAS_LLM
     if HAS_LLM:
         try:
             from llm_factory import get_llm
             llm = get_llm(temperature=0.5)
-            prompt = PromptTemplate.from_template(
-                """You are a helpful and reassuring AI guide for a visually impaired user.
+            if llm is not None:
+                prompt = PromptTemplate.from_template(
+                    """You are a helpful and reassuring AI guide for a visually impaired user.
 The user has just completed a trip. Based on the following trip logs, provide a warm, 
 conversational, and brief spatial debriefing (2-3 sentences max) to help them build a mental map 
 of the landmarks they passed and how well they navigated. Do not list raw timestamps.
 
 Trip Logs:
 {logs}"""
-            )
-            chain = prompt | llm
-            print("[MEMORY DEBRIEF] Generating natural language debriefing...")
-            response = chain.invoke({"logs": json.dumps(trip_logs)})
-            return response.content
+                )
+                chain = prompt | llm
+                print("[MEMORY DEBRIEF] Generating natural language debriefing...")
+                response = chain.invoke({"logs": json.dumps(trip_logs)})
+                return response.content
         except Exception as e:
             print(f"[MEMORY DEBRIEF] LLM failed, using fallback: {e}")
-            
-    # Fallback logic
+
+    known_landmarks = ("park", "bakery", "intersection", "bus stop", "construction", "pharmacy")
     landmarks = set()
     for log in trip_logs:
         if isinstance(log, dict) and "tags" in log:
             for item in log.get("tags", []):
-                if item.lower() in ["park", "bakery", "intersection", "bus stop", "construction", "pharmacy"]:
-                    landmarks.add(item.lower())
-                
+                low = str(item).lower()
+                if low in known_landmarks:
+                    landmarks.add(low)
+        elif isinstance(log, str):
+            low = log.lower()
+            for lm in known_landmarks:
+                if lm in low:
+                    landmarks.add(lm)
+
     if landmarks:
-        landmark_str = ", ".join(landmarks)
+        landmark_str = ", ".join(sorted(landmarks))
         return f"Trip Debrief: Today you successfully navigated past: {landmark_str}. Your mental map has been updated."
-        
-    return "Trip Debrief: A quiet trip with no major new landmarks."
+
+    return "Trip Debrief: No recognized landmarks found in recent logs."
 
 def prune_semantic_memory(rag_db: list) -> list:
     """

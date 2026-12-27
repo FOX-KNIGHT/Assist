@@ -54,7 +54,7 @@ receiver.on_barometer = publish_baro
 receiver.on_audio = publish_audio
 receiver.on_device_state = publish_state
 
-with SocketSource("127.0.0.1", 9000) as source:
+with SocketSource("127.0.0.1", 9100) as source:
     receiver.run(source)
 ```
 

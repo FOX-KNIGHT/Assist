@@ -126,7 +126,7 @@ void main() {
         ),
       ));
       expect(find.text('READ-ONLY · UNLOCK'), findsOneWidget);
-      expect(find.text('LEFT'), findsNothing);
+      expect(find.text('TURN LEFT'), findsNothing);
       await tester.tap(find.text('STOP'));
       expect(sent, [GuidanceType.stop]);
     });

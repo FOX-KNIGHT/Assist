@@ -143,7 +143,13 @@ class AudioCapture(
                 offset += read
             }
             if (!running) return
-            if (offset < bytesPerPacket) continue
+            if (offset < bytesPerPacket) {
+                // Advance frame counter by any bytes discarded during an overrun so extrapolated
+                // timestamps stay aligned with AudioRecord.getTimestamp().framePosition.
+                val droppedFrames = offset / (2 * 1)
+                if (droppedFrames > 0) framesCaptured += droppedFrames
+                continue
+            }
 
             if (framesCaptured - lastAnchorAtFrame >= sampleRate.toLong()) {
                 refreshAnchor(recorder)

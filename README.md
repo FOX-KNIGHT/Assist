@@ -8,9 +8,9 @@ A cross-platform wearable & edge assistive navigation stack pairing a chest-moun
 
 | Directory | Component | Stack |
 |---|---|---|
-| [`apps/sensor_bridge`](apps/sensor_bridge) | Chest-mounted Android phone app & desktop stream receiver | Kotlin, Dart/Flutter, Python |
+| [`apps/sensor_bridge`](apps/sensor_bridge) | Chest-mounted Android/iOS phone app & desktop stream receiver | Kotlin, Swift, Dart/Flutter, Python |
 | [`apps/console`](apps/console) | Operator & debugging Clinical Precision Matrix web console (`:3000`) | React, TypeScript, Vite |
-| [`apps/caregiver`](apps/caregiver) | Read-only-by-default caregiver mobile & LAN web viewer (`/admin`) | Flutter (Android + Web) |
+| [`apps/caregiver`](apps/caregiver) | Read-only-by-default caregiver mobile, desktop & LAN web viewer (`/admin`) | Flutter (Android, iOS, macOS, Windows, Web) |
 | [`services/orchestrator`](services/orchestrator) | FastAPI hub, in-process NumPy physics, audio mixer, RAG, routing | Python 3.11+, ONNX Runtime |
 | [`services/face_recognition`](services/face_recognition) | Opt-in face identity sidecar (`:8001`, provisional caregiver approval) | FastAPI, InsightFace |
 | [`services/julia_physics`](services/julia_physics) | Optional external ZMQ `:5555` physics engine (`PHYSICS_BACKEND=julia`) | Julia, ZMQ |

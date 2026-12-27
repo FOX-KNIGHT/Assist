@@ -2,10 +2,10 @@ name: guardian_admin
 description: >
   Live location for an assisted user, for a sighted guardian. Android and web from one codebase.
 publish_to: 'none'
-version: 0.1.0
+version: 0.1.0+1
 
 environment:
-  sdk: ^3.9.0
+  sdk: ^3.13.0
 
 dependencies:
   flutter:

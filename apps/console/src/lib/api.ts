@@ -1,18 +1,42 @@
 /**
- * The single place this dashboard talks to python_engine/main.py.
+ * The single place this dashboard talks to services/orchestrator/main.py.
  *
- * BUG-37 fix, preserved through the 2026-08-21 redesign: every REST route in
- * main.py is guarded by `Depends(verify_api_key)` (HTTP Bearer) and both WS
- * routes close with WS_1008_POLICY_VIOLATION without a matching
- * DASHBOARD_API_KEY. Auth is centralised here so no call site can forget it.
+ * Every REST route is guarded by `Depends(verify_api_key)` (HTTP Bearer) and
+ * WebSocket routes close with WS_1008_POLICY_VIOLATION without a matching
+ * DASHBOARD_API_KEY. Auth and HTTP status validation are centralised here.
  */
 
-export const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8000';
-export const WS_BASE = API_BASE.replace(/^http/, 'ws');
+const rawBase = (import.meta.env.VITE_API_BASE as string | undefined) ?? 'http://127.0.0.1:8000';
+export const API_BASE = rawBase.trim().replace(/\/+$/, '');
+
+function deriveWsBase(base: string): string {
+  if (!base) {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}`;
+  }
+  if (base.startsWith('/')) {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}${base}`;
+  }
+  return base.replace(/^http/i, 'ws');
+}
+
+export const WS_BASE = deriveWsBase(API_BASE);
+
+if (import.meta.env.PROD && ((import.meta.env.VITE_DASHBOARD_API_KEY as string | undefined) ?? '').trim()) {
+  console.warn(
+    '[Console Security] VITE_DASHBOARD_API_KEY is bundled into a production build. ' +
+      'Prefer leaving it blank and entering credentials in AuthGate.',
+  );
+}
+
+let onUnauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
+}
 
 export function getApiKey(): string {
-  // Operator-entered key in AuthGate always takes precedence for the active browser tab,
-  // falling back to an explicitly configured build-time VITE_DASHBOARD_API_KEY if non-empty.
   const sessionKey = (sessionStorage.getItem('dashboardApiKey') ?? '').trim();
   if (sessionKey) return sessionKey;
   return ((import.meta.env.VITE_DASHBOARD_API_KEY as string | undefined) ?? '').trim();
@@ -31,7 +55,8 @@ export async function apiFetch(
   init: RequestInit = {},
 ): Promise<Response> {
   const key = getApiKey();
-  const res = await fetch(`${API_BASE}${path}`, {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const res = await fetch(`${API_BASE}${normalizedPath}`, {
     ...init,
     headers: {
       ...(init.headers ?? {}),
@@ -39,7 +64,19 @@ export async function apiFetch(
     },
   });
   if (res.status === 403 || res.status === 401) {
+    onUnauthorizedHandler?.();
     throw new Error('Authentication rejected by backend. Check DASHBOARD_API_KEY.');
+  }
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { detail?: unknown; message?: unknown };
+      if (typeof body?.detail === 'string') detail = `${detail}: ${body.detail}`;
+      else if (typeof body?.message === 'string') detail = `${detail}: ${body.message}`;
+    } catch {
+      // Ignore non-JSON error body
+    }
+    throw new Error(detail);
   }
   return res;
 }
@@ -48,12 +85,11 @@ export function telemetrySocketUrl(): string {
   return `${WS_BASE}/ws/telemetry?token=${encodeURIComponent(getApiKey())}`;
 }
 
-/** Human-readable failure text for anything thrown out of `apiFetch`. */
 export function describeError(e: unknown): string {
   if (e instanceof Error) {
-    // A bare "Failed to fetch" tells a caregiver nothing actionable.
     if (e.message === 'Failed to fetch') {
-      return `No response from the orchestrator at ${API_BASE}. Is python_engine/main.py running?`;
+      const target = API_BASE || window.location.origin;
+      return `No response from the orchestrator at ${target}. Is services/orchestrator/run_server.py running?`;
     }
     return e.message;
   }

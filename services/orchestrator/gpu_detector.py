@@ -194,10 +194,13 @@ class GpuVisionEngine:
 
         available = ort.get_available_providers()
         if providers is None:
+            import platform as _platform
             providers = []
             if "CUDAExecutionProvider" in available:
                 providers.append("CUDAExecutionProvider")
-            elif sys.platform == "darwin" and "CoreMLExecutionProvider" in available:
+            elif sys.platform == "win32" and "DmlExecutionProvider" in available:
+                providers.append("DmlExecutionProvider")
+            elif sys.platform == "darwin" and _platform.machine() == "arm64" and "CoreMLExecutionProvider" in available:
                 providers.append("CoreMLExecutionProvider")
             providers.append("CPUExecutionProvider")
 

@@ -53,17 +53,20 @@ class BridgeScreen extends StatefulWidget {
   State<BridgeScreen> createState() => _BridgeScreenState();
 }
 
-class _BridgeScreenState extends State<BridgeScreen> {
+class _BridgeScreenState extends State<BridgeScreen> with WidgetsBindingObserver {
   Map<String, dynamic> _state = const {};
   StreamSubscription<dynamic>? _subscription;
   String? _error;
   List<String> _missingPermissions = const [];
   CaptureSettings _settings = const CaptureSettings();
   ExposureLimits _limits = ExposureLimits.unknown;
+  bool _wirelessEnabled = false;
+  String? _wirelessHint;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _subscription = _status.receiveBroadcastStream().listen(
       (event) {
         if (!mounted) return;
@@ -79,10 +82,20 @@ class _BridgeScreenState extends State<BridgeScreen> {
       },
     );
     _refreshPermissions();
+    _refreshWirelessStatus();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshPermissions();
+      _refreshWirelessStatus();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _subscription?.cancel();
     super.dispose();
   }
@@ -139,6 +152,99 @@ class _BridgeScreenState extends State<BridgeScreen> {
     }
   }
 
+  Future<void> _refreshWirelessStatus() async {
+    try {
+      final result = await _control.invokeMapMethod<String, dynamic>('getWirelessStatus');
+      if (!mounted || result == null) return;
+      setState(() {
+        _wirelessEnabled = result['enabled'] == true;
+        _wirelessHint = result['host'] as String?;
+      });
+    } on PlatformException {
+      // Older native shell without wireless MethodChannel — leave disabled silently.
+    } on MissingPluginException {
+      // Ignore in widget tests without a platform handler.
+    }
+  }
+
+  Future<void> _openWirelessDialog() async {
+    final secretCtrl = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kSurface,
+        title: const Text('Wireless pairing', style: tTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'LAN mode uses plaintext TCP authenticated with a shared secret '
+              '(no TLS encryption). Prefer USB (adb forward / iproxy) or a '
+              'WireGuard VPN when outside a trusted network.',
+              style: tDim.copyWith(fontSize: 12.5, color: kWarn),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: secretCtrl,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(
+                labelText: 'Shared secret (min 16 chars)',
+                hintText: 'Matches WIRELESS_SHARED_SECRET on host',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (_wirelessEnabled)
+            TextButton(
+              onPressed: () async {
+                try {
+                  await _control.invokeMethod<bool>('clearWireless');
+                } on PlatformException catch (e) {
+                  if (mounted) setState(() => _error = e.message);
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop(false);
+              },
+              child: const Text('Disable wireless'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () async {
+              final s = secretCtrl.text.trim();
+              if (s.length < 16) {
+                if (mounted) {
+                  setState(() => _error = 'Wireless secret must be at least 16 characters.');
+                }
+                return;
+              }
+              try {
+                await _control.invokeMethod<bool>('configureWireless', {
+                  'enabled': true,
+                  'secret': s,
+                });
+                if (ctx.mounted) Navigator.of(ctx).pop(true);
+              } on PlatformException catch (e) {
+                if (mounted) setState(() => _error = e.message);
+                if (ctx.mounted) Navigator.of(ctx).pop(false);
+              }
+            },
+            child: const Text('Save & enable'),
+          ),
+        ],
+      ),
+    );
+    secretCtrl.dispose();
+    if (saved != null) {
+      await _refreshWirelessStatus();
+    }
+  }
+
   Future<void> _exportLog() async {
     try {
       await _control.invokeMethod<String>('shareLog');
@@ -190,6 +296,31 @@ class _BridgeScreenState extends State<BridgeScreen> {
                   running: running,
                   onChanged: _applySettings,
                   onExposureChanged: _applyExposure,
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: _Disclosure(
+                title: 'Wireless pairing',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _wirelessEnabled
+                          ? 'LAN listener enabled${_wirelessHint != null ? ' ($_wirelessHint)' : ''} — plaintext TCP with SHA-256 auth.'
+                          : 'USB loopback only (recommended: adb forward / iproxy).',
+                      style: tDim.copyWith(fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: _Button(
+                        label: _wirelessEnabled ? 'Update or disable wireless' : 'Configure wireless secret',
+                        filled: false,
+                        onTap: running ? null : _openWirelessDialog,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

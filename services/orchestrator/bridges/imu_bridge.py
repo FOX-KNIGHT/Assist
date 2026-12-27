@@ -1,8 +1,16 @@
+import os
 import time
 import json
 import socket
 import argparse
 import random
+
+
+def _auth_packet(payload: dict) -> bytes:
+    body = json.dumps(payload)
+    secret = os.environ.get("IPC_SECRET", "")
+    prefix = f"AUTH {secret}|" if secret else ""
+    return (prefix + body).encode("utf-8")
 
 # Feature 4: Smartphone IMU / Accelerometer bridge (MPU6050)
 # Reads I2C/Serial IMU data and forwards to the python orchestrator for fall detection.
@@ -26,11 +34,11 @@ def main():
             ax = random.uniform(-0.1, 0.1)
             ay = random.uniform(9.7, 9.9) # Gravity roughly 9.8m/s^2 down
             az = random.uniform(-0.1, 0.1)
-            sock.sendto(json.dumps({
+            sock.sendto(_auth_packet({
                 "type": "imu_raw",
                 "accel": {"x": ax, "y": ay, "z": az},
                 "gyro": {"x": 0.0, "y": 0.0, "z": 0.0}
-            }).encode('utf-8'), (args.udp_target, args.udp_port))
+            }), (args.udp_target, args.udp_port))
             time.sleep(0.05) # 20 Hz
     else:
         try:
@@ -56,11 +64,11 @@ def main():
                 ay = read_word(0x3D) / 16384.0 * 9.81
                 az = read_word(0x3F) / 16384.0 * 9.81
                 
-                sock.sendto(json.dumps({
+                sock.sendto(_auth_packet({
                     "type": "imu_raw",
                     "accel": {"x": ax, "y": ay, "z": az},
                     "gyro": {"x": 0.0, "y": 0.0, "z": 0.0}
-                }).encode('utf-8'), (args.udp_target, args.udp_port))
+                }), (args.udp_target, args.udp_port))
                 time.sleep(0.05)
         except ImportError:
             print("[IMU Bridge ERROR] smbus2 not installed.")

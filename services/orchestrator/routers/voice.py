@@ -122,12 +122,9 @@ async def voice_query(payload: VoiceQuery):
         elif not latest_frame:
             response_text = "No recent camera frame is available yet. Hold still for a second and try again."
         else:
-            m._face_dialogue.request_manual_registration()
-            m._face_dialogue.pending_frame_jpeg = latest_frame
+            m._face_dialogue.open_manual_name_prompt(latest_frame)
             m._assistant.ask_registration()
             response_text = "Alright. What should I call this person?"
-            m._face_dialogue.state = face_registration.AWAITING_NAME
-            m._face_dialogue._asked_at = m._face_dialogue._clock()
         m.logger.info(f"[VOICE_SM] MANUAL_REGISTRATION faces={_n_faces} STATE={m._assistant.state}")
         mgr.tts_mixer.generate_speech(response_text, urgency=2, kind=speech_arbiter.INTERACTION)
         return {"response": response_text, "state": m._assistant.state, "faces_visible": _n_faces}
@@ -264,7 +261,7 @@ async def voice_query(payload: VoiceQuery):
         response_text = mgr.xai.query_why()
     elif any(
         phrase in query_lower
-        for phrase in ("how do you", "how does", "what can you", "explain yourself", "manual", "help me use")
+        for phrase in ("how do you", "how does", "explain yourself", "manual", "help me use")
     ):
         response_text = await asyncio.to_thread(mgr.rag_orchestrator.interactive_voice_manual, payload.query)
     elif " then " in query_lower and any(v in query_lower for v in ("go", "walk", "find", "get")):
@@ -275,9 +272,10 @@ async def voice_query(payload: VoiceQuery):
             response_text = "I could not turn that into steps I can follow."
     elif "take me back" in query_lower or "waypoint" in query_lower:
         response_text = mgr.routing_engine.bearing_to_waypoint((0.0, 0.0))["instruction"]
-    elif "where" in query_lower:
-        words = query_lower.split()
-        obj = words[-1].strip("?.") if words else "object"
+    elif "where is" in query_lower or "where are" in query_lower:
+        import re as _re
+        m_where = _re.search(r"where (?:is|are)(?: the| my| a| an)?\s+(.+)", query_lower)
+        obj = (m_where.group(1).strip(" ?!.,") if m_where else "") or "object"
         response_text = await asyncio.to_thread(mgr.rag_orchestrator.query_object, obj)
     elif "describe" in query_lower or "look like" in query_lower:
         _cues = mgr.last_visual_cues

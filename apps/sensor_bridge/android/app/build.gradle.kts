@@ -26,9 +26,21 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            val keystorePropsFile = rootProject.file("key.properties")
+            if (keystorePropsFile.exists()) {
+                val props = java.util.Properties()
+                keystorePropsFile.inputStream().use { props.load(it) }
+                val releaseSigning = signingConfigs.create("release") {
+                    storeFile = rootProject.file(props.getProperty("storeFile"))
+                    storePassword = props.getProperty("storePassword")
+                    keyAlias = props.getProperty("keyAlias")
+                    keyPassword = props.getProperty("keyPassword")
+                }
+                signingConfig = releaseSigning
+            } else {
+                // Fallback for local CI/developer builds without android/key.properties.
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 }

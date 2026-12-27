@@ -117,7 +117,7 @@ class TestTheWiringIsActuallyThere:
         from pathlib import Path
         src = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
         assert 'f"{f_name} is approaching."' in src
-        assert 'largest_person["person_name"] = _last_face_name' in src
-        assert 'largest_person["label"] = _last_face_name' not in src, (
+        assert 'matched_person["person_name"] = _last_face_name' in src
+        assert 'matched_person["label"] = _last_face_name' not in src, (
             "overwriting the label is what produced 'avoid an ayush'"
         )

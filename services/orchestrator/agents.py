@@ -41,8 +41,9 @@ def _lazy_load_models():
                     except Exception:
                         _physical = os.cpu_count() or 4
                     _threads = env_int("LLAMA_THREADS", max(1, _physical // 2))
+                    _gpu_layers = env_int("LLM_GPU_LAYERS", 0)
                     _llama_model = Llama(model_path=mistral_path, n_ctx=2048, verbose=False,
-                                         n_threads=_threads)
+                                         n_threads=_threads, n_gpu_layers=_gpu_layers)
                     print(f"[AGENTS] Mistral-7B loaded successfully (n_threads={_threads} of "
                           f"{_physical} physical cores).")
                 else:

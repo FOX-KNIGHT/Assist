@@ -70,6 +70,8 @@ export function DebriefDialog({ data, onClose }: DebriefDialogProps) {
 interface SosTakeoverProps {
   since: number;
   safeHavenPending: boolean;
+  actionStatus: string | null;
+  smsStatus: string | null;
   onRouteSafeHaven: () => void;
   onDismiss: () => void;
 }
@@ -77,6 +79,8 @@ interface SosTakeoverProps {
 export function SosTakeover({
   since,
   safeHavenPending,
+  actionStatus,
+  smsStatus,
   onRouteSafeHaven,
   onDismiss,
 }: SosTakeoverProps) {
@@ -126,6 +130,17 @@ export function SosTakeover({
           Dismiss on this screen
         </button>
       </div>
+      {actionStatus ? (
+        <p className="notice" role="status">
+          <Icon name="check-circle" size={15} />
+          <span>
+            {actionStatus}
+            {smsStatus && smsStatus !== 'Not required'
+              ? ` · SMS: ${smsStatus}`
+              : ''}
+          </span>
+        </p>
+      ) : null}
       <p className="empty">
         Dismissing clears this banner only. It does not recall the dispatch.
       </p>

@@ -22,7 +22,11 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'guidance.dart' show normalizeEngineUri;
 
 /// One GNSS fix, with every optional component genuinely optional.
 ///
@@ -106,12 +110,14 @@ class TelemetryClient {
   Timer? _retryTimer;
   int _retries = 0;
   bool _closed = false;
+  bool _connected = false;
 
   final _state = StreamController<LinkState>.broadcast();
   final _fixes = StreamController<Fix>.broadcast();
   final _alerts = StreamController<Alert>.broadcast();
   final _vitals = StreamController<Map<String, dynamic>>.broadcast();
   final _spatial = StreamController<Map<String, dynamic>>.broadcast();
+  final _guidanceStatus = StreamController<Map<String, dynamic>>.broadcast();
 
   Stream<LinkState> get state => _state.stream;
   Stream<Fix> get fixes => _fixes.stream;
@@ -120,9 +126,11 @@ class TelemetryClient {
   /// Emits `{'spatial': ...}` ONLY when the incoming telemetry frame actually carried a
   /// `spatial` block, so 0.5 Hz heartbeats never re-stamp a frozen obstacle scene as LIVE.
   Stream<Map<String, dynamic>> get spatialFrames => _spatial.stream;
+  Stream<Map<String, dynamic>> get guidanceStatuses => _guidanceStatus.stream;
 
   Fix? latest;
-  final List<Fix> trail = [];
+  final List<Fix> _trail = [];
+  List<Fix> get trail => List<Fix>.unmodifiable(_trail);
 
   /// ADMIN-07. The merged view of every telemetry field, with a timestamp per FIELD.
   ///
@@ -191,13 +199,14 @@ class TelemetryClient {
   Duration? get spatialAge =>
       lastSpatialAt == null ? null : DateTime.now().difference(lastSpatialAt!);
 
-  Uri get _uri {
-    final h = host.trim().replaceAll(RegExp(r'^https?://'), '');
-    final secure = host.startsWith('https://');
-    return Uri.parse(
-      '${secure ? 'wss' : 'ws'}://$h/ws/telemetry?token=${Uri.encodeComponent(key)}',
-    );
-  }
+  Uri get telemetryUri => normalizeEngineUri(
+        host,
+        path: '/ws/telemetry',
+        ws: true,
+        // Native clients also send Authorization header; web browsers cannot set WS headers so
+        // `?token=` stays required on web and as a compatible fallback.
+        queryParameters: {'token': key},
+      );
 
   void connect() {
     if (_closed) return;
@@ -207,17 +216,29 @@ class TelemetryClient {
     _sub = null;
     _channel?.sink.close();
     _channel = null;
+    _connected = false;
     _state.add(LinkState.connecting);
     try {
-      final ch = WebSocketChannel.connect(_uri);
+      final uri = telemetryUri;
+      final ch = kIsWeb
+          ? WebSocketChannel.connect(uri)
+          : IOWebSocketChannel.connect(
+              uri,
+              headers: {'Authorization': 'Bearer $key'},
+            );
       _channel = ch;
+      ch.ready.then((_) {
+        if (!_closed && identical(ch, _channel)) _connected = true;
+      }).catchError((_) {
+        _onDisconnect(ch);
+      });
       _sub = ch.stream.listen(
         _onMessage,
         onError: (_) => _onDisconnect(ch),
         onDone: () => _onDisconnect(ch),
         cancelOnError: false,
       );
-      // Wait for the first valid message in _onMessage before resetting _retries or declaring LIVE.
+      // Wait for the first valid telemetry message in _onMessage before resetting _retries.
     } catch (_) {
       _scheduleRetry();
     }
@@ -232,19 +253,17 @@ class TelemetryClient {
   void debugHandleMessage(dynamic raw) => _onMessage(raw);
 
   void _onMessage(dynamic raw) {
+    if (_closed) return;
     lastMessageAt = DateTime.now();
-    _retries = 0;
     // The socket also carries binary video frames (VIDEO-06). Only text is JSON.
     if (raw is! String) return;
 
-    // ADMIN-04 (performance): skip the JSON decode for the ~50 messages/second this app does not
-    // consume. `system_log` and `audio_spectrogram` dominate the stream by roughly 98:1, and
-    // decoding each one on the UI isolate is work spent to reach a `switch` default. A substring
-    // test on the raw frame is far cheaper and cannot produce a false negative: any message this
-    // app handles necessarily contains its own type string.
+    // Skip JSON decode for high-rate system_log/audio_spectrogram frames this app ignores.
     if (!raw.contains('"telemetry"') &&
         !raw.contains('governance_alert') &&
-        !raw.contains('adl_alert')) {
+        !raw.contains('adl_alert') &&
+        !raw.contains('spatial_snapshot') &&
+        !raw.contains('guidance_status')) {
       return;
     }
 
@@ -261,19 +280,15 @@ class TelemetryClient {
       case 'telemetry':
         final data = msg['data'];
         if (data is! Map<String, dynamic>) return;
-        // ADMIN-04: stamped only here. See lastTelemetryAt.
+        _connected = true;
+        _retries = 0;
         final now = DateTime.now();
         lastTelemetryAt = now;
-        // ADMIN-07: merge rather than replace, stamping each field with its own arrival time, so
-        // a heartbeat-only value is not wiped by the next frame message 80 ms later. A field the
-        // message did not carry keeps its previous value AND its previous (older) timestamp.
         for (final entry in data.entries) {
           _merged[entry.key] = entry.value;
           _fieldAt[entry.key] = now;
         }
         _vitals.add(Map<String, dynamic>.of(_merged));
-        // Publish live link BEFORE checking whether this packet carries GNSS coordinates, so
-        // `LinkState.live when noPosition` works honestly when telemetry arrives without a fix.
         _state.add(LinkState.live);
         final spatialRaw = data['spatial'];
         if (spatialRaw is Map<String, dynamic>) {
@@ -284,11 +299,23 @@ class TelemetryClient {
         if (fix == null) return;
         if (!fix.samePlaceAs(latest) || movedAt == null) {
           movedAt = DateTime.now();
-          trail.add(fix);
-          if (trail.length > _maxTrail) trail.removeAt(0);
+          _trail.add(fix);
+          if (_trail.length > _maxTrail) _trail.removeAt(0);
         }
         latest = fix;
         _fixes.add(fix);
+      case 'spatial_snapshot':
+        final snap = msg['data'];
+        if (snap is Map<String, dynamic>) {
+          _connected = true;
+          lastSpatialAt = DateTime.now();
+          _spatial.add({'spatial': Map<String, dynamic>.of(snap)});
+        }
+      case 'guidance_status':
+        final status = msg['data'] ?? msg;
+        if (status is Map<String, dynamic>) {
+          _guidanceStatus.add(Map<String, dynamic>.of(status));
+        }
       case 'governance_alert':
         _alerts.add(Alert(
           'Emergency',
@@ -306,10 +333,13 @@ class TelemetryClient {
   void _onDisconnect([WebSocketChannel? source]) {
     if (_closed) return;
     if (source != null && !identical(source, _channel)) return;
+    _connected = false;
     // 1008 is the engine rejecting the key. Retrying with the same bad key loops forever, so
     // surface it as a distinct state the UI can send back to the settings screen.
     final code = (source ?? _channel)?.closeCode;
     if (code == 1008) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
       _state.add(LinkState.rejected);
       return;
     }
@@ -352,23 +382,17 @@ class TelemetryClient {
   /// It cost real debugging time here, on a build where the engine only attached `gps` to
   /// telemetry inside its governance heartbeat — so with that one unrelated process down, the app
   /// connected happily and never received a single fix.
-  bool get connectedWithoutPosition => latest == null && lastMessageAt != null;
+  bool get connectedWithoutPosition => latest == null && _connected;
 
-  /// ADMIN-04. The four states Step 4 requires, derived from what actually arrived rather than
-  /// from whether the app happens to be running.
-  ///
-  ///   down      no socket
-  ///   noData    socket up, not one telemetry message yet
-  ///   stale     telemetry arrived once but not recently
-  ///   live      telemetry arrived recently
   String get freshness {
-    if (lastMessageAt == null) return 'down';
+    if (!_connected) return 'down';
     if (lastTelemetryAt == null) return 'noData';
     return isQuiet ? 'stale' : 'live';
   }
 
   Future<void> dispose() async {
     _closed = true;
+    _connected = false;
     _retryTimer?.cancel();
     await _sub?.cancel();
     await _channel?.sink.close();
@@ -377,5 +401,6 @@ class TelemetryClient {
     await _alerts.close();
     await _vitals.close();
     await _spatial.close();
+    await _guidanceStatus.close();
   }
 }

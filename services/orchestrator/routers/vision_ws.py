@@ -33,6 +33,9 @@ def _is_valid_ws_token(websocket: WebSocket, query_token: str | None) -> bool:
     return hmac.compare_digest(supplied, expected_key)
 
 
+_MAX_WS_FRAME_BYTES = 8 * 1024 * 1024  # 8 MB cap to prevent OOM DoS
+
+
 @router.websocket("/ws/stream")
 async def websocket_endpoint(websocket: WebSocket, token: str = None):
     m = _main()
@@ -56,6 +59,10 @@ async def websocket_endpoint(websocket: WebSocket, token: str = None):
     try:
         while True:
             data = await websocket.receive_bytes()
+            if len(data) > _MAX_WS_FRAME_BYTES:
+                m.logger.warning(f"[/ws/stream] Rejected oversized frame ({len(data)} bytes).")
+                await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG)
+                return
             manager._last_frame_jpeg = data
             result, blurred_bytes, telemetry_dict = await manager.process_video_frame(data)
             await manager.broadcast_frame(blurred_bytes)

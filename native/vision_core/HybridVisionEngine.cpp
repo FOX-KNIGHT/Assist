@@ -17,40 +17,19 @@
 #define NOMINMAX
 #include <windows.h>
 #else
+#include <dlfcn.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 #include <vector>
 #include <iostream>
 
-// BUG-31 fix: the YOLO decode loop computed `classIdPoint` via minMaxLoc and then discarded it,
-// hardcoding every single detection to the string "YOLO Threat". The consequences reached across
-// the whole system:
-//   * Python's `label in vehicle_labels` ({"bus","car","truck",...}) never matched, so the Julia
-//     physics tier was only ever reachable via the hazard_level >= 3 branch.
-//   * `"chair" in label` never matched, so the chair/seating finder was unreachable.
-//   * KinematicsEngine::EstimateMonocularHeuristicKinematics fell through every label test to the
-//     1.5 m "person" default, so a bus and a pothole were assigned identical assumed heights —
-//     making every monocular depth estimate for vehicles badly wrong.
-//   * EstimateDynamicMass returned 0.0 for everything, discarding real semantic mass.
-// YOLO11 is trained on COCO; the class list is restored here so the label the network actually
-// predicted survives into the rest of the pipeline.
-static const char* const COCO_CLASSES[] = {
-    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
-    "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog",
-    "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella",
-    "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball", "kite",
-    "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket", "bottle",
-    "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich", "orange",
-    "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch", "potted plant",
-    "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard", "cell phone",
-    "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase", "scissors",
-    "teddy bear", "hair drier", "toothbrush"
-};
-static const int COCO_CLASS_COUNT = (int)(sizeof(COCO_CLASSES) / sizeof(COCO_CLASSES[0]));
-
 static std::string CocoLabel(int classId) {
-    if (classId >= 0 && classId < COCO_CLASS_COUNT) {
-        return std::string(COCO_CLASSES[classId]);
+    constexpr int kCount = (int)(sizeof(Safety::COCO_CLASS_NAMES) / sizeof(Safety::COCO_CLASS_NAMES[0]));
+    if (classId >= 0 && classId < kCount) {
+        return std::string(Safety::COCO_CLASS_NAMES[classId]);
     }
     return "Unknown Object";
 }
@@ -65,7 +44,7 @@ std::string GetModelsDir() {
     std::string path(buffer);
     std::string::size_type pos = path.find_last_of("\\/");
     std::string moduleDir = (pos != std::string::npos) ? path.substr(0, pos) : "";
-    
+
     std::vector<std::string> candidates = {
         moduleDir + "\\models",
         moduleDir + "\\..\\models",
@@ -80,13 +59,42 @@ std::string GetModelsDir() {
         }
     }
 #else
-    // POSIX / macOS / Linux Fallback
-    std::vector<std::string> candidates = {
-        "models",
-        "../models",
-        "../../models",
-        "../../../models"
+    std::vector<std::string> candidates;
+    auto addAncestors = [&](const char* rawPath) {
+        if (!rawPath || !*rawPath) return;
+        std::string path(rawPath);
+        std::string::size_type pos = path.find_last_of('/');
+        if (pos == std::string::npos) return;
+        std::string dir = path.substr(0, pos);
+        candidates.push_back(dir + "/models");
+        candidates.push_back(dir + "/../models");
+        candidates.push_back(dir + "/../../models");
+        candidates.push_back(dir + "/../../../models");
+        candidates.push_back(dir + "/../../../../models");
     };
+
+    Dl_info info{};
+    if (dladdr((const void*)&GetModelsDir, &info) && info.dli_fname) {
+        addAncestors(info.dli_fname);
+    }
+#ifdef __APPLE__
+    char exeBuf[4096];
+    uint32_t exeSize = sizeof(exeBuf);
+    if (_NSGetExecutablePath(exeBuf, &exeSize) == 0) {
+        addAncestors(exeBuf);
+    }
+#else
+    char exeBuf[4096];
+    ssize_t n = readlink("/proc/self/exe", exeBuf, sizeof(exeBuf) - 1);
+    if (n > 0) {
+        exeBuf[n] = '\0';
+        addAncestors(exeBuf);
+    }
+#endif
+    candidates.push_back("models");
+    candidates.push_back("../models");
+    candidates.push_back("../../models");
+    candidates.push_back("../../../models");
     for (const auto& c : candidates) {
         if (access(c.c_str(), F_OK) == 0) {
             return c;
@@ -99,33 +107,35 @@ std::string GetModelsDir() {
 HybridVisionEngine::HybridVisionEngine()
     : m_classifierLoaded(false) {
     
-    // Feature 6: Dynamic Camera Calibration (AR-01 / SC-06)
-    m_focalLength = Safety::DEFAULT_FOCAL_LENGTH_PX; // Default standard pinhole
+    m_focalLength = Safety::DEFAULT_FOCAL_LENGTH_PX;
+    m_fx = Safety::DEFAULT_FOCAL_LENGTH_PX;
+    m_fy = Safety::DEFAULT_FOCAL_LENGTH_PX;
+    m_cx = Safety::DEFAULT_FRAME_WIDTH / 2.0f;
+    m_hasRealIntrinsics = false;
     std::string modelsDir = GetModelsDir();
-    // BUG-46 fix: these three paths were built with a hardcoded backslash regardless of platform.
-    // On Windows that is merely redundant (OpenCV's file APIs accept forward slashes too, which is
-    // why this went unnoticed), but on Linux/ARM a backslash is not a path separator at all — it is
-    // a literal character in the filename. GetModelsDir()'s Linux branch correctly resolves the
-    // "models" directory, but "models" + "\camera_intrinsics.yml" looks for a file literally named
-    // "camera_intrinsics.yml" containing a backslash, which never exists. Reproduced live on this
-    // pass: a Linux build reported all three assets missing even with a populated models/ directory,
-    // silently forcing the generic-focal-length, no-Haar, HOG/Haar-only degraded path on every
-    // Linux/ARM boot — compounding TRD debt #4. Forward slash resolves correctly on both platforms.
     std::string intrinsicsPath = modelsDir + "/camera_intrinsics.yml";
-    
+
     try {
         cv::FileStorage fs(intrinsicsPath, cv::FileStorage::READ);
         if (fs.isOpened()) {
             cv::Mat cameraMatrix;
             fs["camera_matrix"] >> cameraMatrix;
-            if (!cameraMatrix.empty()) {
-                m_focalLength = (float)(cameraMatrix.at<double>(0,0) + cameraMatrix.at<double>(1,1)) / 2.0f;
-                std::cout << "[VISION INIT] Loaded camera_intrinsics.yml. Focal length: " << m_focalLength << std::endl;
+            if (!cameraMatrix.empty() && cameraMatrix.rows >= 3 && cameraMatrix.cols >= 3) {
+                m_fx = (float)cameraMatrix.at<double>(0, 0);
+                m_fy = (float)cameraMatrix.at<double>(1, 1);
+                m_cx = (float)cameraMatrix.at<double>(0, 2);
+                m_focalLength = (m_fx + m_fy) / 2.0f;
+                m_hasRealIntrinsics = (m_fx > 0.0f && m_fy > 0.0f);
+                std::cout << "[VISION INIT] Loaded camera_intrinsics.yml. fx=" << m_fx
+                          << " fy=" << m_fy << " cx=" << m_cx << std::endl;
             }
         } else {
-            // Safer generic fallback for a typical 65-degree FOV webcam at 640px width
-            m_focalLength = (640.0f / 2.0f) / std::tan(65.0f * CV_PI / 360.0f);
-            std::cout << "[VISION INIT] Warning: camera_intrinsics.yml missing. Using generic fallback " << m_focalLength << " focal length. Run calibrate_camera.py to fix." << std::endl;
+            m_focalLength = Safety::DEFAULT_FOCAL_LENGTH_PX;
+            m_fx = m_focalLength;
+            m_fy = m_focalLength;
+            m_cx = Safety::DEFAULT_FRAME_WIDTH / 2.0f;
+            std::cout << "[VISION INIT] Warning: camera_intrinsics.yml missing. Using contract fallback "
+                      << m_focalLength << " px. Run calibrate_camera.py to fix." << std::endl;
         }
     } catch (const std::exception& e) {
         std::cerr << "[VISION INIT ERROR] Exception loading intrinsics: " << e.what() << std::endl;
@@ -148,22 +158,6 @@ HybridVisionEngine::HybridVisionEngine()
     try {
         std::string yoloPath = modelsDir + "/yolo11s.onnx";
         m_yoloNet = cv::dnn::readNetFromONNX(yoloPath);
-        // Feature 13: Edge TPU Coprocessor / NPU Offloading
-        // OS-Aware Backend Selection:
-        try {
-#if defined(__aarch64__) || defined(__linux__)
-            // For Raspberry Pi 5 (Linux ARM64), we enforce CPU backend since OpenVINO NPU is Intel-specific
-            m_yoloNet.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
-            m_yoloNet.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
-#else
-            // On Windows laptops, attempt OpenVINO NPU
-            m_yoloNet.setPreferableBackend(cv::dnn::DNN_BACKEND_DEFAULT);
-            m_yoloNet.setPreferableTarget(cv::dnn::DNN_TARGET_NPU);
-#endif
-        } catch (...) {
-            m_yoloNet.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
-            m_yoloNet.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
-        }
         m_yoloLoaded = !m_yoloNet.empty();
         m_yoloAccelerated = false;
         if (m_yoloLoaded) {

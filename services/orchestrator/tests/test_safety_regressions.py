@@ -122,5 +122,5 @@ def test_cpp_vision_preserves_yolo_class_labels():
     vehicle/chair label matching and the C++ semantic height table were all unreachable."""
     engine = os.path.join(os.path.dirname(__file__), "..", "..", "..", "native", "vision_core", "HybridVisionEngine.cpp")
     src = _strip_comments(open(engine, encoding="utf-8").read(), "//")
-    assert "COCO_CLASSES" in src, "COCO class names must survive the YOLO decode."
+    assert "Safety::COCO_CLASS_NAMES" in src, "COCO class names must survive the YOLO decode."
     assert '"YOLO Threat"' not in src, "Detections must carry their predicted class, not a placeholder."

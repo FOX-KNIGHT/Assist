@@ -130,10 +130,13 @@ def parse_command(payload: dict, *, session_id: str | None, now: float | None = 
     if ctype not in COMMAND_TYPES:
         return None, f"unknown command type {ctype!r}; expected one of {sorted(COMMAND_TYPES)}"
 
-    # Session binding. A command for a session that is not the live one is a command aimed at
-    # somebody else, which is the worst possible thing to execute by accident.
+    # Session binding. Movement commands require a matching live session_id when known;
+    # STOP and CANCEL always pass so emergency halting is never blocked.
     got_session = payload.get("session_id")
-    if session_id and got_session and got_session != session_id:
+    if ctype not in (STOP, CANCEL) and session_id:
+        if not got_session or got_session != session_id:
+            return None, f"command session_id {got_session!r} does not match live session {session_id!r}"
+    elif session_id and got_session and got_session != session_id:
         return None, f"command is for session {got_session!r}, live session is {session_id!r}"
 
     direction = payload.get("direction_deg")
@@ -274,25 +277,27 @@ class GuidanceChannel:
     speech, and the newest instruction is the only one an operator still means.
     """
 
-    def __init__(self, history: int = 20):
+    def __init__(self, history: int = 20, max_seen: int = 1000):
+        from collections import OrderedDict
         self.active: GuidanceCommand | None = None
         self.log: list[dict] = []
         self._history = history
-        self._seen: set[str] = set()
+        self._max_seen = max_seen
+        self._seen: "OrderedDict[str, None]" = OrderedDict()
         self.counters = {ACCEPTED: 0, REJECTED: 0, EXPIRED: 0,
                          SAFETY_OVERRIDE: 0, SUPERSEDED: 0, DUPLICATE: 0}
 
     def submit(self, command: GuidanceCommand, detections, *, now: float,
                session_id: str | None = None) -> dict:
         if command.command_id in self._seen:
-            # Retries happen on a flaky link. Executing one twice would speak the same instruction
-            # to the user twice.
             result = {"outcome": DUPLICATE, "speak": None,
                       "command_id": command.command_id,
                       "reason": "this command_id was already handled"}
             self._record(result)
             return result
-        self._seen.add(command.command_id)
+        self._seen[command.command_id] = None
+        while len(self._seen) > self._max_seen:
+            self._seen.popitem(last=False)
 
         if self.active is not None and not self.active.expired(now):
             superseded = self.active.command_id

@@ -90,17 +90,12 @@ object CaptureController {
         server = srv
 
         mux.start()
-        srv.start()
         isRunning = true
 
-        // AUDIO-12: guidance audio is NO LONGER started here. It has its own lifecycle, tied to
-        // the app rather than to a capture session — see startGuidanceAudio() below. Kept as a
-        // belt-and-braces call so a session started by any path still has audio available.
         startGuidanceAudio(context)
 
-        // The header is built and published before anything else can be offered,
-        // so it is always the first packet in the log and the first packet any
-        // client sees.
+        // Build and publish the session header BEFORE binding TCP :9000 so the first client
+        // connecting never races ahead of the header packet.
         try {
             val built = SessionHeaderBuilder(context).build(
                 config = config,
@@ -110,6 +105,7 @@ object CaptureController {
             )
             header = built
             mux.publishSessionHeader(built.packet)
+            srv.start()
 
             // Only after the header is on the wire — a client that reconnects
             // mid-session must never see IMU data it cannot interpret.
@@ -219,6 +215,7 @@ object CaptureController {
         server = null
         muxer = null
         log = null
+        startedElapsedNs = 0
         // header is retained so the UI can still show the last session's result
     }
 
@@ -246,6 +243,7 @@ object CaptureController {
         cameraCapture?.updateExposure(lock, exposureNs, iso)
     }
 
+    @Synchronized
     fun status(): Map<String, Any?> {
         val stats = muxer?.stats() ?: finalStats
         val logFile = log?.file ?: finalLogFile
@@ -254,7 +252,7 @@ object CaptureController {
             "running" to isRunning,
             "port" to PORT,
             "sessionId" to sessionId,
-            "elapsedMs" to if (startedElapsedNs > 0) (ClockDomain.nowNs() - startedElapsedNs) / 1_000_000 else 0L,
+            "elapsedMs" to if (isRunning && startedElapsedNs > 0) (ClockDomain.nowNs() - startedElapsedNs) / 1_000_000 else 0L,
             "config" to config.toMap(),
 
             "cameraId" to head?.cameraId,

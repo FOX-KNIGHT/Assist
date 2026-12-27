@@ -25,7 +25,7 @@
 
 static VoiceGuidance g_voice;
 static KinematicsEngine g_kinematics(Safety::DEFAULT_FOCAL_LENGTH_PX, Safety::DEFAULT_FRAME_WIDTH);
-static KalmanTracker g_tracker(6, 0.22f);
+static KalmanTracker g_tracker(Safety::MAX_MISSED_FRAMES, Safety::IOU_THRESHOLD);
 static OccupancyGrid g_grid(0.45f);
 static HybridVisionEngine g_vision;
 static std::atomic<bool> g_running{true};
@@ -57,6 +57,13 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, HandleSignal);
 
     std::cout << "[INIT] BlindAssistant Headless Edge Node Started." << std::endl;
+    {
+        float fx = 0.0f, fy = 0.0f, cx = 0.0f;
+        bool hasReal = false;
+        if (g_vision.GetIntrinsics(fx, fy, cx, hasReal)) {
+            g_kinematics.SetIntrinsics(fx, fy, cx, Safety::DEFAULT_FRAME_WIDTH);
+        }
+    }
     g_voice.Initialize();
     g_voice.SpeakAlert(L"System Boot Sequence Initiated.", AlertPriority::ROUTINE);
 
@@ -109,13 +116,17 @@ int main(int argc, char** argv) {
             if (bytesIn <= 0) continue;
             buffer[bytesIn] = '\0';
             std::string payload(buffer);
+            while (!payload.empty() && (payload.back() == '\n' || payload.back() == '\r')) {
+                payload.pop_back();
+            }
             if (payload.find(expectedAuth) != 0) continue;
 
+            std::string cmd = payload.substr(expectedAuth.length());
+            const bool isCritical = (cmd == "SOS_ALERT" || cmd == "EMERGENCY_DETECTED" || cmd == "PRIVACY_ON");
             auto nowCmd = std::chrono::steady_clock::now();
-            if (std::chrono::duration_cast<std::chrono::milliseconds>(nowCmd - lastCmdTick).count() < 500) continue;
+            if (!isCritical && std::chrono::duration_cast<std::chrono::milliseconds>(nowCmd - lastCmdTick).count() < 500) continue;
             lastCmdTick = nowCmd;
 
-            std::string cmd = payload.substr(expectedAuth.length());
             std::wstring wcmd;
             AlertPriority prio = AlertPriority::WARNING;
             if (cmd == "PRIVACY_ON") {
@@ -142,6 +153,8 @@ int main(int argc, char** argv) {
                 std::string text = cmd.substr(4);
                 wcmd.assign(text.begin(), text.end());
                 prio = AlertPriority::WARNING;
+            } else {
+                std::cerr << "[UDP CMD] Ignoring unrecognised command: " << cmd << std::endl;
             }
             if (!wcmd.empty()) {
                 g_voice.SpeakAlert(wcmd, prio);

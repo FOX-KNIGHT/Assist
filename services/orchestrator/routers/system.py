@@ -3,16 +3,21 @@
 import asyncio
 import json
 import os
+import re
 import shutil
 import sys
+import time
 
-from fastapi import APIRouter, Depends, Security
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 import memory_consolidation
 from auth_dep import verify_api_key
 
 router = APIRouter()
+_ALERT_TYPE_RE = re.compile(r"^[A-Z0-9_]{1,64}$")
+_LAST_SMS_DISPATCH_TS: float = 0.0
+_SMS_COOLDOWN_S: float = 30.0
 
 
 def _main():
@@ -51,9 +56,9 @@ async def audio_status():
             else "AUDIO_OUTPUT_TARGET=laptop — the phone is never sent anything."
             if mixer.audio_output_target == "laptop"
             else f"No connection to {status['host']}:{status['port']}. "
-                 f"Check: (1) capture is running in the phone app — it binds :9001 with the "
-                 f"session, not with the app; (2) `adb forward tcp:9101 tcp:9001` has been run; "
-                 f"(3) on wireless, PHONE_AUDIO_HOST is the phone's LAN address. "
+                 f"Check: (1) phone app is open (audio server binds :9001 independently of capture); "
+                 f"(2) `adb forward tcp:9101 tcp:9001` (or iproxy on iOS) is active; "
+                 f"(3) on wireless, PHONE_AUDIO_HOST is the phone's LAN address and secret matches. "
                  f"Last error: {status['last_error']}"
         ),
         "laptop_playback_available": _laptop_playback_available(),
@@ -85,34 +90,43 @@ class EmergencyDispatch(BaseModel):
 
 @router.post("/api/emergency_dispatch", dependencies=[Depends(verify_api_key)])
 async def emergency_dispatch(payload: EmergencyDispatch):
+    global _LAST_SMS_DISPATCH_TS
     m = _main()
     mgr = m.manager
-    print(f"[EMERGENCY DISPATCH] Alert Type: {payload.alert_type}, User: {payload.user_id}, Confidence: {payload.confidence_score}")
+    alert_type = payload.alert_type.strip().upper()
+    if not _ALERT_TYPE_RE.fullmatch(alert_type):
+        raise HTTPException(status_code=400, detail="Invalid alert_type format.")
+    print(f"[EMERGENCY DISPATCH] Alert Type: {alert_type}, User: {payload.user_id}, Confidence: {payload.confidence_score}")
 
-    if payload.alert_type == "CAREGIVER_HALT":
+    if alert_type == "CAREGIVER_HALT":
         mgr.assistance_paused = True
         mgr.tts_mixer.play_spatial_audio(
             "Caregiver override. Remote halt received. Routine guidance paused, but critical alerts remain active.",
             urgency=5,
         )
         return {"status": "Routine guidance paused — critical alerts remain active", "sms_status": "Not required"}
-    if payload.alert_type == "CAREGIVER_RESUME":
+    if alert_type == "CAREGIVER_RESUME":
         mgr.assistance_paused = False
         mgr.tts_mixer.play_spatial_audio("Caregiver override lifted. Resuming normal assistance.", urgency=3)
         return {"status": "Assistance resumed", "sms_status": "Not required"}
-    if payload.alert_type == "CAREGIVER_SAFE_HAVEN_ROUTE":
+    if alert_type == "CAREGIVER_SAFE_HAVEN_ROUTE":
         origin = mgr.last_gps_nmea or ""
         route_msg = await asyncio.to_thread(mgr.routing_engine.safe_haven_emergency_routing, True, origin)
         mgr.tts_mixer.play_spatial_audio(route_msg, urgency=4)
         return {"status": "Routing user to Safe Haven", "route": route_msg, "sms_status": "Not required"}
 
-    mgr.tts_mixer.play_spatial_audio(f"EMERGENCY. SOS Dispatch triggered. Alert type: {payload.alert_type}.", urgency=5)
+    mgr.tts_mixer.play_spatial_audio(f"EMERGENCY. SOS Dispatch triggered. Alert type: {alert_type}.", urgency=5)
+
+    now = time.monotonic()
+    if _LAST_SMS_DISPATCH_TS > 0 and (now - _LAST_SMS_DISPATCH_TS) < _SMS_COOLDOWN_S:
+        return {"status": "Emergency dispatch received", "sms_status": "Rate-limited (recent SMS sent)"}
 
     sms_status = "Skipped (Twilio not configured)"
     if m.twilio_configured and m.twilio_client is not None:
+        _LAST_SMS_DISPATCH_TS = now
         try:
             msg_body = (
-                f"BLIND ASSISTANT SOS: {payload.alert_type}\n"
+                f"BLIND ASSISTANT SOS: {alert_type}\n"
                 f"Confidence: {payload.confidence_score}\n"
                 f"User: {payload.user_id}"
             )

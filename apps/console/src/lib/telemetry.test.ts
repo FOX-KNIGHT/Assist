@@ -343,4 +343,39 @@ describe('Phase 4 clinical matrix telemetry upgrades', () => {
     createObj.mockRestore();
     revokeObj.mockRestore();
   });
+
+  it('deduplicates repeated data.label logs and tracks batterySource', () => {
+    let s = initialLiveState();
+    s = feed(s, telemetryMessage({ label: 'chair', battery: 72, battery_source: 'phone' }));
+    expect(s.telemetry.batterySource).toBe('phone');
+    const countAfterFirst = s.logs.length;
+    s = feed(s, telemetryMessage({ label: 'chair', battery: 71, battery_source: 'phone' }));
+    expect(s.logs.length).toBe(countAfterFirst);
+    s = feed(s, telemetryMessage({ label: 'person' }));
+    expect(s.logs.length).toBeGreaterThan(countAfterFirst);
+  });
+
+  it('keeps pipelineFault across heartbeat packets and clears it on real frame telemetry', () => {
+    let s = feed(initialLiveState(), telemetryMessage({ pipeline_fault: true, detail: 'Bad frame' }));
+    expect(s.telemetry.pipelineFault).toBe('Bad frame');
+    s = feed(s, telemetryMessage({ fps: 30 }));
+    expect(s.telemetry.pipelineFault).toBe('Bad frame');
+    s = feed(s, telemetryMessage({ fps: 30, detections: [] }));
+    expect(s.telemetry.pipelineFault).toBeNull();
+  });
+
+  it('counts threatEvents only on rising edge and does not overwrite critical alert with warning', () => {
+    let s = feed(initialLiveState(), { type: 'governance_alert', action: 'SOS_DISPATCH' });
+    expect(s.criticalAlert?.severity).toBe('critical');
+    s = feed(s, { type: 'governance_alert', action: 'THROTTLE' });
+    expect(s.criticalAlert?.severity).toBe('critical');
+
+    s = feed(s, telemetryMessage({ julia_physics: { critical_threat_flag: true, ttc_seconds: 1.5 } }));
+    expect(s.telemetry.threatEvents).toBe(1);
+    s = feed(s, telemetryMessage({ julia_physics: { critical_threat_flag: true, ttc_seconds: 1.2 } }));
+    expect(s.telemetry.threatEvents).toBe(1);
+    s = feed(s, telemetryMessage({ julia_physics: { critical_threat_flag: false } }));
+    s = feed(s, telemetryMessage({ julia_physics: { critical_threat_flag: true, ttc_seconds: 1.0 } }));
+    expect(s.telemetry.threatEvents).toBe(2);
+  });
 });

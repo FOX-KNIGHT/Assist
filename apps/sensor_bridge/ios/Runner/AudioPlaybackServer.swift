@@ -83,6 +83,23 @@ enum PosixSocket {
     var noDelay: Int32 = 1
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &noDelay, socklen_t(MemoryLayout<Int32>.size))
   }
+
+  /// Centralized AVAudioSession configuration so guidance playback never downgrades an active
+  /// `.playAndRecord` microphone capture session to `.playback`.
+  static func ensureAudioSession(recordingActive: Bool) throws {
+    let session = AVAudioSession.sharedInstance()
+    var opts: AVAudioSession.CategoryOptions = [.duckOthers]
+    if recordingActive {
+      opts.insert(.defaultToSpeaker)
+      #if os(iOS)
+      opts.insert(.allowBluetoothHFP)
+      #endif
+      try session.setCategory(.playAndRecord, mode: .voiceChat, options: opts)
+    } else if session.category != .playAndRecord {
+      try session.setCategory(.playback, mode: .spokenAudio, options: opts)
+    }
+    try session.setActive(true)
+  }
 }
 
 /// Guidance audio playback engine matching GuidanceAudioPlayer.kt.
@@ -97,12 +114,23 @@ final class GuidanceAudioPlayer: NSObject, AVAudioPlayerDelegate {
   private var activeClientFd: Int32 = -1
   private var readerGeneration: UInt64 = 0
   private var workerStarted = false
+  private var recordingActive = false
+  private let workerDone = DispatchGroup()
+
+  func setRecordingActive(_ active: Bool) {
+    lock.lock()
+    recordingActive = active
+    lock.unlock()
+  }
 
   func start() {
     lock.lock()
     running = true
     let startWorker = !workerStarted
-    workerStarted = true
+    if startWorker {
+      workerStarted = true
+      workerDone.enter()
+    }
     lock.unlock()
 
     if startWorker {
@@ -128,6 +156,7 @@ final class GuidanceAudioPlayer: NSObject, AVAudioPlayerDelegate {
     queueCondition.lock()
     queueCondition.broadcast()
     queueCondition.unlock()
+    _ = workerDone.wait(timeout: .now() + .seconds(2))
   }
 
   func handleClient(fd: Int32) {
@@ -143,7 +172,6 @@ final class GuidanceAudioPlayer: NSObject, AVAudioPlayerDelegate {
 
     if prevFd >= 0 {
       shutdown(prevFd, SHUT_RDWR)
-      close(prevFd)
     }
 
     let reader = Thread { [weak self] in
@@ -182,19 +210,29 @@ final class GuidanceAudioPlayer: NSObject, AVAudioPlayerDelegate {
     while isActive(generation: generation) {
       guard let header = PosixSocket.readExact(fd: fd, count: 5) else { break }
       let formatByte = header[header.startIndex]
-      let length = Int(WireEncoders.readBigEndianU32(header, offset: 1))
+      let lengthU32 = WireEncoders.readBigEndianU32(header, offset: 1)
+      let length = Int(lengthU32)
 
       if formatByte == GuidanceAudioFormat.cancel {
-        if length > 0 && length <= GuidanceAudioFormat.maxClipBytes {
-          _ = PosixSocket.readExact(fd: fd, count: length)
+        if lengthU32 > UInt32(GuidanceAudioFormat.maxClipBytes) {
+          NSLog("[GuidanceAudio] rejecting CANCEL with implausible length %u", lengthU32)
+          break
+        }
+        if length > 0 {
+          guard PosixSocket.readExact(fd: fd, count: length) != nil else { break }
         }
         clearQueueAndCancelCurrent()
         continue
       }
 
-      guard length > 0 && length <= GuidanceAudioFormat.maxClipBytes else {
-        NSLog("[GuidanceAudio] rejecting clip with implausible length %d", length)
+      guard lengthU32 > 0 && lengthU32 <= UInt32(GuidanceAudioFormat.maxClipBytes) else {
+        NSLog("[GuidanceAudio] rejecting clip with implausible length %u", lengthU32)
         break
+      }
+      guard formatByte == GuidanceAudioFormat.wav || formatByte == GuidanceAudioFormat.mp3 else {
+        NSLog("[GuidanceAudio] dropping unknown audio format byte %u", formatByte)
+        guard PosixSocket.readExact(fd: fd, count: length) != nil else { break }
+        continue
       }
       guard let payload = PosixSocket.readExact(fd: fd, count: length) else { break }
 
@@ -212,6 +250,12 @@ final class GuidanceAudioPlayer: NSObject, AVAudioPlayerDelegate {
   }
 
   private func playWorker() {
+    defer {
+      lock.lock()
+      workerStarted = false
+      lock.unlock()
+      workerDone.leave()
+    }
     while true {
       queueCondition.lock()
       while clipQueue.isEmpty && isRunning() {
@@ -236,16 +280,19 @@ final class GuidanceAudioPlayer: NSObject, AVAudioPlayerDelegate {
 
   private func playClipAndWait(format: UInt8, data: Data) {
     do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-      try session.setActive(true)
+      lock.lock()
+      let keepRecording = recordingActive
+      lock.unlock()
+      try PosixSocket.ensureAudioSession(recordingActive: keepRecording)
 
       let ext: String
       switch format {
       case GuidanceAudioFormat.mp3:
         ext = "mp3"
-      default:
+      case GuidanceAudioFormat.wav:
         ext = "wav"
+      default:
+        return
       }
       let tempURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("blind-guidance-\(UUID().uuidString).\(ext)")
@@ -297,11 +344,11 @@ final class GuidanceAudioPlayer: NSObject, AVAudioPlayerDelegate {
 /// TCP server on :9001 with lifecycle independent of capture (AUDIO-12).
 final class AudioPlaybackServer {
   private let port: UInt16
-  private let player: GuidanceAudioPlayer
+  let player: GuidanceAudioPlayer
   private let lock = NSLock()
   private var _running = false
   private var serverFd: Int32 = -1
-  private var thread: Thread?
+  private let serverDone = DispatchGroup()
 
   var isRunning: Bool {
     lock.lock()
@@ -321,17 +368,21 @@ final class AudioPlaybackServer {
       return
     }
     _running = true
+    serverDone.enter()
     lock.unlock()
 
     player.start()
     let t = Thread { [weak self] in self?.acceptLoop() }
     t.name = "audio-playback-tcp-server"
-    thread = t
     t.start()
   }
 
   func stop() {
     lock.lock()
+    guard _running else {
+      lock.unlock()
+      return
+    }
     _running = false
     let fd = serverFd
     serverFd = -1
@@ -342,12 +393,19 @@ final class AudioPlaybackServer {
       close(fd)
     }
     player.stop()
-    thread = nil
+    _ = serverDone.wait(timeout: .now() + .seconds(2))
   }
 
   private func acceptLoop() {
+    defer { serverDone.leave() }
     while isRunning {
-      let host = WirelessConfig.shared.bindHost
+      let wirelessEnabled = WirelessConfig.shared.enabled
+      let wirelessSecret = WirelessConfig.shared.sharedSecret
+      // Fail closed: never bind 0.0.0.0 without a configured shared secret.
+      if wirelessEnabled && (wirelessSecret?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+        NSLog("[AudioPlaybackServer] REFUSING wireless bind on 0.0.0.0 without shared secret; falling back to 127.0.0.1")
+      }
+      let host = (wirelessEnabled && wirelessSecret != nil) ? "0.0.0.0" : "127.0.0.1"
       let fd = PosixSocket.createListeningSocket(host: host, port: port)
       if fd < 0 {
         NSLog("[AudioPlaybackServer] bind failed on %@:%d; retrying", host, port)
@@ -355,6 +413,11 @@ final class AudioPlaybackServer {
         continue
       }
       lock.lock()
+      if !_running {
+        lock.unlock()
+        close(fd)
+        return
+      }
       serverFd = fd
       lock.unlock()
       NSLog("[AudioPlaybackServer] listening on %@:%d", host, port)
@@ -373,7 +436,14 @@ final class AudioPlaybackServer {
         }
         PosixSocket.configureClient(fd: clientFd)
 
-        if WirelessConfig.shared.enabled, let secret = WirelessConfig.shared.sharedSecret {
+        if WirelessConfig.shared.enabled {
+          guard let secret = WirelessConfig.shared.sharedSecret,
+                !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          else {
+            NSLog("[AudioPlaybackServer] rejecting wireless audio client: secret missing (fail closed)")
+            close(clientFd)
+            continue
+          }
           PosixSocket.setReceiveTimeout(fd: clientFd, timeoutMs: ConnectionAuthenticator.authTimeoutMs)
           let ok = ConnectionAuthenticator.authenticateServer(
             secret: secret,

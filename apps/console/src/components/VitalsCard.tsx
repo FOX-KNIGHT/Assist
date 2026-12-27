@@ -1,24 +1,27 @@
 import { fmtFixed, fmtInt, NO_VALUE } from '../lib/format';
+import { STALE_AFTER_MS } from '../lib/status';
 import type { LinkState, Telemetry } from '../lib/types';
 import { Card, Chip, Meter, Readout } from './primitives';
 
 interface VitalsCardProps {
   telemetry: Telemetry;
   link: LinkState;
+  nowMs?: number;
 }
 
-/**
- * Always-real numbers, and it says so with a LIVE chip.
- *
- * Nothing here is seeded. The previous build initialised this panel to
- * `fps: 120, latency: 12, battery: 87` and rendered those constants before a
- * single telemetry frame had arrived — a caregiver could read a full set of
- * healthy vitals off a device that was not running.
- */
-export function VitalsCard({ telemetry, link }: VitalsCardProps) {
-  const live = link === 'live' && telemetry.updatedAt !== null;
+export function VitalsCard({ telemetry, link, nowMs }: VitalsCardProps) {
+  const now = nowMs ?? Date.now();
+  const stale =
+    telemetry.updatedAt !== null && now - telemetry.updatedAt > STALE_AFTER_MS;
+  const live = link === 'live' && telemetry.updatedAt !== null && !stale;
   const load = telemetry.cognitiveLoad;
   const deferring = load !== null && load >= 0.75;
+  const batteryLabel =
+    telemetry.batterySource === 'phone'
+      ? 'Battery (phone)'
+      : telemetry.batterySource === 'laptop'
+        ? 'Battery (laptop)'
+        : 'Battery';
 
   return (
     <Card
@@ -29,6 +32,8 @@ export function VitalsCard({ telemetry, link }: VitalsCardProps) {
           <Chip tone="live" dot>
             Live
           </Chip>
+        ) : stale ? (
+          <Chip tone="demo">Stale</Chip>
         ) : (
           <Chip tone="idle">No data</Chip>
         )
@@ -56,7 +61,7 @@ export function VitalsCard({ telemetry, link }: VitalsCardProps) {
           }
         />
         <Readout
-          label="Battery (TPU)"
+          label={batteryLabel}
           value={
             telemetry.battery === null
               ? NO_VALUE

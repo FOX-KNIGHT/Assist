@@ -44,11 +44,22 @@ extra_compile_args = []
 extra_link_args = []
 
 if sys.platform == "win32":
-    opencv_include = os.environ.get("OPENCV_INCLUDE_DIR", r"C:\opencv\build\include")
-    opencv_lib_dir = os.environ.get("OPENCV_LIB_DIR", r"C:\opencv\build\x64\vc16\lib")
+    import glob
+    default_ocv = os.path.join(REPO, "native", "opencv", "build")
+    opencv_include = os.environ.get("OPENCV_INCLUDE_DIR", os.path.join(default_ocv, "include"))
+    opencv_lib_dir = os.environ.get("OPENCV_LIB_DIR", os.path.join(default_ocv, "x64", "vc16", "lib"))
+    world_lib = os.environ.get("OPENCV_WORLD_LIB")
+    if not world_lib and os.path.isdir(opencv_lib_dir):
+        matches = sorted(
+            os.path.splitext(os.path.basename(p))[0]
+            for p in glob.glob(os.path.join(opencv_lib_dir, "opencv_world*.lib"))
+            if not os.path.basename(p).lower().endswith("d.lib")
+        )
+        if matches:
+            world_lib = matches[-1]
     include_dirs.append(opencv_include)
     library_dirs.append(opencv_lib_dir)
-    libraries.extend([os.environ.get("OPENCV_WORLD_LIB", "opencv_world4120"), "winmm", "ole32", "oleaut32"])
+    libraries.extend([world_lib or "opencv_world4120", "winmm", "ole32", "oleaut32"])
     extra_compile_args.extend(["/std:c++17", "/O2", "/EHsc"])
 else:
     inc, ldirs, lnames, matched_pkg = _pkg_config_flags()

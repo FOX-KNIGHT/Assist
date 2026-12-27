@@ -46,7 +46,7 @@
       <AdditionalDependencies>opencv_world4120d.lib;gdiplus.lib;comctl32.lib;comdlg32.lib;sapi.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PostBuildEvent>
-      <Command>xcopy /y /d "$(SolutionDir)opencv\build\x64\vc16\bin\*.dll" "$(OutDir)"</Command>
+      <Command>xcopy /y /d "$(SolutionDir)opencv\build\x64\vc16\bin\opencv_world4120d.dll" "$(OutDir)"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -66,10 +66,11 @@
       <AdditionalDependencies>opencv_world4120.lib;gdiplus.lib;comctl32.lib;comdlg32.lib;sapi.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PostBuildEvent>
-      <Command>xcopy /y /d "$(SolutionDir)opencv\build\x64\vc16\bin\*.dll" "$(OutDir)"</Command>
+      <Command>xcopy /y /d "$(SolutionDir)opencv\build\x64\vc16\bin\opencv_world4120.dll" "$(OutDir)"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="SafetyConstants.h" />
     <ClInclude Include="VoiceGuidance.h" />
     <ClInclude Include="KinematicsEngine.h" />
     <ClInclude Include="KalmanTracker.h" />
