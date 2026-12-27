@@ -111,6 +111,7 @@ class TelemetryClient {
   int _retries = 0;
   bool _closed = false;
   bool _connected = false;
+  bool _disconnected = false;
 
   final _state = StreamController<LinkState>.broadcast();
   final _fixes = StreamController<Fix>.broadcast();
@@ -217,6 +218,7 @@ class TelemetryClient {
     _channel?.sink.close();
     _channel = null;
     _connected = false;
+    _disconnected = false;
     _state.add(LinkState.connecting);
     try {
       final uri = telemetryUri;
@@ -254,6 +256,7 @@ class TelemetryClient {
 
   void _onMessage(dynamic raw) {
     if (_closed) return;
+    _disconnected = false;
     lastMessageAt = DateTime.now();
     // The socket also carries binary video frames (VIDEO-06). Only text is JSON.
     if (raw is! String) return;
@@ -334,6 +337,7 @@ class TelemetryClient {
     if (_closed) return;
     if (source != null && !identical(source, _channel)) return;
     _connected = false;
+    _disconnected = true;
     // 1008 is the engine rejecting the key. Retrying with the same bad key loops forever, so
     // surface it as a distinct state the UI can send back to the settings screen.
     final code = (source ?? _channel)?.closeCode;
@@ -382,10 +386,13 @@ class TelemetryClient {
   /// It cost real debugging time here, on a build where the engine only attached `gps` to
   /// telemetry inside its governance heartbeat — so with that one unrelated process down, the app
   /// connected happily and never received a single fix.
-  bool get connectedWithoutPosition => latest == null && _connected;
+  bool get _hasLiveSocket =>
+      _connected || (lastMessageAt != null && !_disconnected);
+
+  bool get connectedWithoutPosition => latest == null && _hasLiveSocket;
 
   String get freshness {
-    if (!_connected) return 'down';
+    if (!_hasLiveSocket) return 'down';
     if (lastTelemetryAt == null) return 'noData';
     return isQuiet ? 'stale' : 'live';
   }
@@ -393,6 +400,7 @@ class TelemetryClient {
   Future<void> dispose() async {
     _closed = true;
     _connected = false;
+    _disconnected = true;
     _retryTimer?.cancel();
     await _sub?.cancel();
     await _channel?.sink.close();
