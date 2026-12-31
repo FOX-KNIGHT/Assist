@@ -38,3 +38,15 @@ A cross-platform wearable & edge assistive navigation stack pairing a chest-moun
    - macOS/Linux: [`scripts/boot-mac.sh`](scripts/boot-mac.sh)
 
 See [`docs/SETUP.md`](docs/SETUP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/SAFETY_AND_HONESTY.md`](docs/SAFETY_AND_HONESTY.md), and [`docs/TESTING.md`](docs/TESTING.md) for full details.
+
+## Architecture
+
+### Assist Architecture
+
+Assist is a wearable assistive navigation system designed for visually impaired users, distributing compute between a chest-mounted phone and an edge compute hub.
+
+- **Sensor Bridge (`apps/sensor_bridge`):** Android/iOS native service streaming 30 FPS camera frames, 200 Hz IMU batches, GPS, audio, and device telemetry over length-prefixed TCP (via USB `adb`/`iproxy` or LAN) to a standalone receiver.
+- **Vision & Physics (`native/vision_core`, `services/orchestrator`, `services/julia_physics`):** The C++ vision core (`blind_vision`) and Python ONNX/CoreML run object detection (YOLO), class-agnostic depth estimation, and occupancy grids. Physics evaluation (TCPA/DCPA, ORCA avoidance) runs in-process via NumPy or remotely via Julia over ZeroMQ (`:5555`).
+- **Safety Governance (`native/safety_governance`):** A Rust `tokio` daemon running on `:9000` that acts as a watchdog, tracking heartbeats, Byzantine sensor conflicts, out-of-distribution shifts, and blackbox telemetry recording.
+- **Audio Guidance Return (`services/orchestrator` -> `:9001`):** A priority-preempted audio arbiter that sends spatialized voice alerts back to the phone speaker/headphones.
+- **User Interfaces:** Operator diagnostics console (`apps/console` in React/Vite) for calibration and telemetry, plus a companion app (`apps/caregiver` in Flutter) offering read-only spatial monitoring and an emergency stop override.
